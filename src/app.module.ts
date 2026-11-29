@@ -10,6 +10,7 @@ import { ChatModule } from './chat/chat.module';
 import { DatabaseModule } from './database/database.module';
 import { InvitesModule } from './invites/invites.module';
 import { QuietModeModule } from './quiet-mode/quiet-mode.module';
+import { ScheduledModule } from './scheduled/scheduled.module';
 import { SocialModule } from './social/social.module';
 import { TalkieModule } from './talkie/talkie.module';
 
@@ -26,6 +27,7 @@ import { TalkieModule } from './talkie/talkie.module';
     ChatModule,
     CallModule,
     TalkieModule,
+    ScheduledModule,
     AdminModule,
   ],
   controllers: [AppController],

@@ -11,12 +11,10 @@ import {
 } from '@nestjs/websockets';
 import type { Subscription } from 'rxjs';
 import type { Server, Socket } from 'socket.io';
-import { MAX_ATTACHMENTS_PER_MESSAGE } from '../attachments/attachments.constants';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { accountEvents } from '../auth/account-events';
 import { authenticateSocket } from '../auth/socket-auth';
 import { CLIENT_ORIGIN } from '../config';
-import { messagePreview } from '../push/push.notifications';
 import {
   type Conversation,
   ConversationAccessService,
@@ -35,19 +33,20 @@ import {
   SocialEvents,
 } from '../social/social-events.service';
 import { PresenceService } from '../social/presence.service';
-import type {
-  ConversationTarget,
-  GroupAction,
-  PresenceChange,
-} from '../social/social.types';
+import type { GroupAction, PresenceChange } from '../social/social.types';
 import { SocialGateway } from '../social/social.gateway';
-import { toPublicUser, userRoom } from '../social/social.utils';
+import { userRoom } from '../social/social.utils';
 import { isReactionEmoji } from './chat.constants';
 import { ChatService } from './chat.service';
 import type { ConversationStore } from './conversation-store';
+import {
+  notifyNewMessage,
+  recipientsOf,
+  targetForOthers,
+} from './message-audience';
+import { MAX_MESSAGE_LENGTH, parseMessageDraft } from './message-draft';
 import { parseReplyTo } from './replies';
 import type {
-  ChatMessage,
   ConversationInfo,
   MessageActionAck,
   SendMessageAck,
@@ -59,8 +58,6 @@ import type {
   ViewOnceOpenAck,
 } from './chat.types';
 import { VIEW_ONCE_TICKET_TTL_MS, viewOnceKind } from './view-once';
-
-const MAX_MESSAGE_LENGTH = 2000;
 
 type ChatServer = Server<
   Record<string, never>,
@@ -85,32 +82,6 @@ function conversationInfo(
   const { type, title, photoUrl } = conversation;
   const rights = rightsIn(conversation, userId) ?? DIRECT_RIGHTS;
   return { type, title, photoUrl, rights };
-}
-
-/**
- * La conversation telle que la voient ses membres autres que `authorId` (sur
- * leur accueil) : l'ami qui écrit, ou le groupe.
- */
-function targetForOthers(
-  conversation: Conversation,
-  authorId: string,
-): ConversationTarget | null {
-  if (conversation.type === 'direct') {
-    return { type: 'direct', userId: authorId };
-  }
-  if (conversation.groupId) {
-    return {
-      type: 'group',
-      groupId: conversation.groupId,
-      groupName: conversation.title,
-    };
-  }
-  return null;
-}
-
-/** Ceux qui reçoivent les messages de `authorId` : tous les membres, sauf lui. */
-function recipientsOf(conversation: Conversation, authorId: string) {
-  return conversation.memberIds.filter((id) => id !== authorId);
 }
 
 function isUserActivity(value: unknown): value is UserActivity {
@@ -224,13 +195,6 @@ export class ChatGateway
     @MessageBody() payload: SendMessagePayload,
   ): Promise<SendMessageAck> {
     const { user, conversation } = client.data;
-    const content =
-      typeof payload?.content === 'string' ? payload.content.trim() : '';
-    const attachmentIds: unknown[] = Array.isArray(payload?.attachmentIds)
-      ? payload.attachmentIds
-      : [];
-
-    const viewOnce = payload?.viewOnce === true;
 
     if (typeof payload?.id !== 'string') {
       return { ok: false, error: 'Message invalide' };
@@ -242,30 +206,15 @@ export class ChatGateway
         ? { ok: true, message: existing }
         : { ok: false, error: 'Message invalide' };
     }
-    if (content.length > MAX_MESSAGE_LENGTH) {
-      return { ok: false, error: 'Message trop long' };
-    }
-    if (viewOnce && (content || attachmentIds.length === 0)) {
-      return {
-        ok: false,
-        error: 'Un message à vue unique ne contient que des pièces jointes',
-      };
-    }
-    if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
-      return { ok: false, error: 'Trop de pièces jointes' };
-    }
+    const draft = parseMessageDraft(payload, (ids) =>
+      this.attachmentsService.resolve(ids),
+    );
+    if (!draft.ok) return draft;
+    const { content, attachments, viewOnce } = draft;
     const reply = parseReplyTo(payload.replyTo, (id) =>
       this.store(client).find(id),
     );
     if (!reply.ok) return reply;
-
-    const attachments = this.attachmentsService.resolve(attachmentIds);
-    if (!attachments) {
-      return { ok: false, error: 'Pièce jointe introuvable ou expirée' };
-    }
-    if (!content && attachments.length === 0) {
-      return { ok: false, error: 'Message vide' };
-    }
 
     // L'amitié, l'appartenance au groupe ou une autorisation a pu changer
     // depuis la connexion : les droits sont relus à chaque envoi.
@@ -293,7 +242,7 @@ export class ChatGateway
       this.attachmentsService.keepUntil(attachments, message.expiresAt);
       if (viewOnce) this.attachmentsService.seal(attachments);
       client.to(conversation.key).emit('message:new', message);
-      this.notifyMembers(client, message);
+      notifyNewMessage(this.socialGateway, conversation, message);
     }
 
     return { ok: true, message };
@@ -661,27 +610,6 @@ export class ChatGateway
         .to(client.data.conversation.key)
         .emit('receipts:update', [receipt]);
     }
-  }
-
-  /**
-   * Signale le nouveau message aux autres membres d'une conversation privée ou
-   * de groupe, sur leur accueil (sans son contenu).
-   */
-  private notifyMembers(client: ChatSocket, message: ChatMessage) {
-    const { conversation } = client.data;
-    const target = targetForOthers(conversation, message.author.id);
-    if (!target) return;
-
-    this.socialGateway.notifyMessage(
-      recipientsOf(conversation, message.author.id),
-      {
-        conversation: target,
-        from: toPublicUser(message.author),
-        messageId: message.id,
-        expiresAt: message.expiresAt,
-      },
-      messagePreview(message),
-    );
   }
 
   /**

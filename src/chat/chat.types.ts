@@ -15,6 +15,10 @@ import type {
   PresenceChange,
 } from '../social/social.types';
 import type {
+  ScheduledFailure,
+  ScheduledMessageView,
+} from '../scheduled/scheduled.types';
+import type {
   TalkChunkEvent,
   TalkEndedEvent,
   TalkEvent,
@@ -255,6 +259,10 @@ export interface ServerToClientEvents {
   'talkie:chunk': (event: TalkChunkEvent) => void;
   /** Il a relâché le micro ; diffusé à tous, orateur compris. */
   'talkie:ended': (event: TalkEndedEvent) => void;
+  /** Vos messages programmés dans cette conversation, à la connexion puis à chaque changement. */
+  'scheduled:list': (messages: ScheduledMessageView[]) => void;
+  /** Un de vos messages programmés n'a pas pu partir à son heure. */
+  'scheduled:failed': (failure: ScheduledFailure) => void;
 }
 
 /** Données d'une connexion de chat : l'utilisateur (session) et sa conversation (accès vérifié). */
