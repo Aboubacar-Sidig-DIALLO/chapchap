@@ -387,6 +387,45 @@ export class ChatGateway
   }
 
   /**
+   * L'auteur complète son vocal, tant que personne ne l'a écouté : le fichier
+   * est remplacé par la version complète (déjà envoyée, `POST /attachments`),
+   * et chacun voit le même message grandir.
+   */
+  @SubscribeMessage('message:extend-voice')
+  async handleExtendVoice(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() payload: unknown,
+  ): Promise<MessageActionAck> {
+    const { messageId, attachmentId } = (payload ?? {}) as Record<
+      string,
+      unknown
+    >;
+    if (typeof messageId !== 'string' || typeof attachmentId !== 'string') {
+      return { ok: false, error: 'Vocal invalide' };
+    }
+    const accessError = await this.authorError(client, ['voice']);
+    if (accessError) return { ok: false, error: accessError };
+
+    const [voice] = this.attachmentsService.resolve([attachmentId]) ?? [];
+    if (!voice) {
+      return { ok: false, error: 'Pièce jointe introuvable ou expirée' };
+    }
+    const result = this.store(client).extendVoice(
+      messageId,
+      client.data.user,
+      voice,
+    );
+    if (!result.ok) return result;
+
+    this.attachmentsService.expireAt([voice], result.message.expiresAt);
+    void this.attachmentsService.discard([result.previous]);
+    this.server
+      .to(client.data.conversation.key)
+      .emit('message:updated', result.message);
+    return { ok: true };
+  }
+
+  /**
    * Supprime un message pour tout le monde : réservé au propriétaire et aux
    * administrateurs d'un groupe (droits relus en base). Ses fichiers sont
    * effacés aussitôt.

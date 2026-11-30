@@ -332,3 +332,60 @@ describe('ConversationStore (vue unique)', () => {
     expect(store.openViewOnce('m1', bob).ok).toBe(false);
   });
 });
+
+describe('ConversationStore (compléter son dernier vocal)', () => {
+  const bob = { id: 'bob', name: 'Bob' };
+  const voice = (id: string, durationMs: number) => ({
+    id,
+    name: 'vocal.webm',
+    mimeType: 'audio/webm',
+    size: 1,
+    url: `/attachments/${id}`,
+    voice: { durationMs, waveform: [] },
+  });
+
+  function sendVoice(store: ConversationStore) {
+    return store.addMessage(
+      {
+        id: 'm1',
+        author: alice,
+        content: '',
+        attachments: [voice('v1', 4000)],
+        createdAt,
+      },
+      { recipientIds: [bob.id] },
+    ).message;
+  }
+
+  it('remplace le vocal par sa version complète, dans le même message', () => {
+    const store = new ConversationStore();
+    const message = sendVoice(store);
+
+    const result = store.extendVoice('m1', alice, voice('v2', 9000));
+
+    expect(result).toMatchObject({ ok: true, previous: { id: 'v1' } });
+    expect(store.getHistory()).toHaveLength(1);
+    expect(message.attachments.map((item) => item.id)).toEqual(['v2']);
+    expect(message.editedAt).toBeDefined();
+  });
+
+  it('reste permis s’il a été affiché, plus dès qu’il a été écouté', () => {
+    const store = new ConversationStore();
+    const message = sendVoice(store);
+    store.updateReceipt(bob, { readSeq: message.seq });
+    expect(store.extendVoice('m1', alice, voice('v2', 9000)).ok).toBe(true);
+
+    store.updateListenProgress('m1', bob, 10);
+    expect(store.extendVoice('m1', alice, voice('v3', 12000)).ok).toBe(false);
+  });
+
+  it('refuse un autre auteur, un vocal plus court, ou un message écrit', () => {
+    const store = new ConversationStore();
+    sendVoice(store);
+    expect(store.extendVoice('m1', bob, voice('v2', 9000)).ok).toBe(false);
+    expect(store.extendVoice('m1', alice, voice('v2', 2000)).ok).toBe(false);
+
+    send(store, 'text');
+    expect(store.extendVoice('text', alice, voice('v2', 9000)).ok).toBe(false);
+  });
+});

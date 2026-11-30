@@ -22,6 +22,7 @@ const NOT_FOUND = 'Ce message a déjà disparu';
 const NOT_YOURS = 'Vous ne pouvez changer que vos propres messages';
 const ALREADY_SEEN =
   'Ce message a déjà été vu : il ne peut plus être modifié ni supprimé';
+const ALREADY_HEARD = 'Ce vocal a déjà été écouté : la suite part à part';
 
 export type NewMessage = Omit<
   ChatMessage,
@@ -417,6 +418,43 @@ export class ConversationStore {
     }
     message.editedAt = new Date().toISOString();
     return { ok: true, attachment, message };
+  }
+
+  /**
+   * L'auteur complète son vocal (« on a oublié quelque chose ») : le fichier
+   * est remplacé par la version complète, enregistrée à la suite. Le message
+   * garde son id, sa place et son heure ; le destinataire n'en reçoit qu'un.
+   * Permis tant que personne ne l'a écouté, même en partie (un vocal affiché
+   * mais pas encore écouté peut encore grandir). Renvoie l'ancien fichier, à effacer.
+   */
+  extendVoice(
+    messageId: string,
+    author: ChatUser,
+    voice: Attachment,
+  ): AuthorChange<{ message: ChatMessage; previous: Attachment }> {
+    const message = this.messages.find((item) => item.id === messageId);
+    if (!message || message.deletedBy || message.call) {
+      return { ok: false, error: NOT_FOUND };
+    }
+    if (message.author.id !== author.id) return { ok: false, error: NOT_YOURS };
+
+    const [previous] = message.attachments;
+    const isPlainVoice =
+      !message.viewOnce && !message.content && message.attachments.length === 1;
+    if (!isPlainVoice || !previous.voice || !voice.voice) {
+      return { ok: false, error: 'Seul un vocal peut être complété' };
+    }
+    if (message.listenedBy.length > 0 || message.listenProgress.length > 0) {
+      return { ok: false, error: ALREADY_HEARD };
+    }
+    // La version complète contient la première : elle ne peut pas être plus courte.
+    if (voice.voice.durationMs < previous.voice.durationMs) {
+      return { ok: false, error: 'Ce vocal ne complète pas le précédent' };
+    }
+
+    message.attachments = [voice];
+    message.editedAt = new Date().toISOString();
+    return { ok: true, message, previous };
   }
 
   /**
