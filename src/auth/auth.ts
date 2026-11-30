@@ -17,6 +17,7 @@ import {
 } from './auth.constants';
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
+import { qrLogin } from './qr-login/qr-login.plugin';
 import { userDeleteHooks } from './user-delete-hooks';
 
 /** Nom affiché : espaces superflus retirés, ni vide ni trop long. */
@@ -146,6 +147,8 @@ export const auth = betterAuth({
 
   plugins: [
     emailOnly(),
+    // Connexion d'un ordinateur par QR code, confirmée sur le téléphone (`qr-login/`).
+    qrLogin(),
     admin({
       defaultRole: 'user',
       adminRoles: ['admin'],

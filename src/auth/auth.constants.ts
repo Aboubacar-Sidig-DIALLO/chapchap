@@ -38,4 +38,12 @@ export const AUTH_ERROR = {
   PASSWORD_ADMIN_ONLY: 'PASSWORD_ADMIN_ONLY',
   /** Même code que Better Auth : adresse inconnue ou mot de passe faux, sans distinction. */
   INVALID_EMAIL_OR_PASSWORD: 'INVALID_EMAIL_OR_PASSWORD',
+  /** Connexion par QR code : code expiré, déjà utilisé ou inconnu. */
+  QR_LOGIN_EXPIRED: 'QR_LOGIN_EXPIRED',
+  /** Connexion par QR code : un autre téléphone est déjà en train de le confirmer. */
+  QR_LOGIN_TAKEN: 'QR_LOGIN_TAKEN',
+  /** Connexion par QR code : interdite à ce compte ou à cette session (administrateur, « en tant que »). */
+  QR_LOGIN_NOT_ALLOWED: 'QR_LOGIN_NOT_ALLOWED',
+  /** Connexion par QR code : trop de demandes en cours sur le serveur. */
+  QR_LOGIN_BUSY: 'QR_LOGIN_BUSY',
 } as const;
