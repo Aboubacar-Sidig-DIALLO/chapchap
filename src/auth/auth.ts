@@ -17,6 +17,7 @@ import {
 } from './auth.constants';
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
+import { passkeys } from './passkeys';
 import { qrLogin } from './qr-login/qr-login.plugin';
 import { userDeleteHooks } from './user-delete-hooks';
 
@@ -149,6 +150,8 @@ export const auth = betterAuth({
     emailOnly(),
     // Connexion d'un ordinateur par QR code, confirmée sur le téléphone (`qr-login/`).
     qrLogin(),
+    // Clés d'accès : empreinte ou visage, sans email ni mot de passe (`passkeys.ts`).
+    passkeys(),
     admin({
       defaultRole: 'user',
       adminRoles: ['admin'],

@@ -1,4 +1,4 @@
-import type { BetterAuthPlugin, GenericEndpointContext } from 'better-auth';
+import type { BetterAuthPlugin } from 'better-auth';
 import {
   APIError,
   createAuthEndpoint,
@@ -9,6 +9,7 @@ import { setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 import { AUTH_ERROR } from '../auth.constants';
 import { isAdmin } from '../roles';
+import { assertOwnOrdinarySession } from '../session-guards';
 import { deviceLabel } from './device-label';
 import { QR_LOGIN_TOKEN_PATTERN } from './qr-login.constants';
 import { QrLoginStore } from './qr-login-store';
@@ -25,24 +26,11 @@ const EXPIRED = new APIError('BAD_REQUEST', {
   message: 'Ce code a expiré : affichez-en un nouveau sur l’ordinateur',
 });
 
-/**
- * Seul un compte ordinaire, depuis sa propre session, peut ouvrir une
- * session ailleurs : jamais un administrateur (il se connecte avec son mot
- * de passe), ni une session « en tant que » ouverte par un administrateur.
- */
-function assertCanApprove(ctx: GenericEndpointContext) {
-  const session = ctx.context.session;
-  // Champ du plugin Admin, absent des types de base de Better Auth.
-  const impersonatedBy = (session?.session as { impersonatedBy?: unknown })
-    ?.impersonatedBy;
-  if (!session || isAdmin(session.user) || impersonatedBy) {
-    throw new APIError('FORBIDDEN', {
-      code: AUTH_ERROR.QR_LOGIN_NOT_ALLOWED,
-      message: 'Ce compte ne peut pas connecter un autre appareil ainsi',
-    });
-  }
-  return session.user;
-}
+/** Seul un compte ordinaire, depuis sa propre session, ouvre une session ailleurs. */
+const NOT_ALLOWED = {
+  code: AUTH_ERROR.QR_LOGIN_NOT_ALLOWED,
+  message: 'Ce compte ne peut pas connecter un autre appareil ainsi',
+};
 
 /**
  * Plugin Better Auth : se connecter sur un ordinateur avec son téléphone.
@@ -127,7 +115,7 @@ export const qrLogin = () => {
           body: z.object({ code: tokenSchema }),
         },
         async (ctx) => {
-          const user = assertCanApprove(ctx);
+          const user = assertOwnOrdinarySession(ctx, NOT_ALLOWED);
           const result = store.scan(ctx.body.code, user.id);
           if (!result.ok && result.reason === 'taken') {
             throw new APIError('CONFLICT', {
@@ -154,7 +142,7 @@ export const qrLogin = () => {
           body: z.object({ code: tokenSchema, approve: z.boolean() }),
         },
         async (ctx) => {
-          const user = assertCanApprove(ctx);
+          const user = assertOwnOrdinarySession(ctx, NOT_ALLOWED);
           if (!store.confirm(ctx.body.code, user.id, ctx.body.approve)) {
             throw EXPIRED;
           }

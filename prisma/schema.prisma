@@ -35,6 +35,7 @@ model User {
   updatedAt        DateTime  @updatedAt
   sessions         Session[]
   accounts         Account[]
+  passkeys         Passkey[]
 
   // Relations sociales (voir plus bas)
   friendshipsAsA           Friendship[]      @relation("FriendshipUserA")
@@ -66,6 +67,31 @@ model Session {
 
   @@index([userId])
   @@map("session")
+}
+
+/// Clé d'accès (passkey, plugin de Better Auth) : se connecter avec son empreinte ou son visage.
+/// Seule la clé publique est gardée ici ; la clé privée ne quitte jamais l'appareil.
+model Passkey {
+  id           String    @id
+  /// Nom choisi pour la reconnaître (« iPhone de Léa »).
+  name         String?
+  publicKey    String
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialID String
+  /// Compteur de signatures : un retour en arrière trahirait une clé copiée.
+  counter      Int
+  /// `singleDevice` (sur un seul appareil) ou `multiDevice` (synchronisée, ex. trousseau iCloud).
+  deviceType   String
+  backedUp     Boolean
+  transports   String?
+  createdAt    DateTime? @default(now())
+  /// Modèle d'authentificateur (souvent nul, par respect de la vie privée).
+  aaguid       String?
+
+  @@index([userId])
+  @@index([credentialID])
+  @@map("passkey")
 }
 
 /// Moyen de connexion rattaché à un compte (fournisseur OAuth, mot de passe…).

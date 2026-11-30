@@ -46,4 +46,6 @@ export const AUTH_ERROR = {
   QR_LOGIN_NOT_ALLOWED: 'QR_LOGIN_NOT_ALLOWED',
   /** Connexion par QR code : trop de demandes en cours sur le serveur. */
   QR_LOGIN_BUSY: 'QR_LOGIN_BUSY',
+  /** Clés d'accès : réservées aux comptes ordinaires, depuis leur propre session. */
+  PASSKEY_NOT_ALLOWED: 'PASSKEY_NOT_ALLOWED',
 } as const;
