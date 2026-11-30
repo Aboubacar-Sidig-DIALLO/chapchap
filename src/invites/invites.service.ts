@@ -5,6 +5,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Attachment } from '../attachments/attachment.types';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { InjectPrisma } from '../database/database.module';
 import type { PrismaClient } from '../generated/prisma/client';
 import { FriendsService } from '../social/friends.service';
@@ -12,11 +14,17 @@ import { GroupsService } from '../social/groups.service';
 import { PUBLIC_USER_SELECT } from '../social/social.constants';
 import type { PublicUser } from '../social/social.types';
 import { type Invite, InviteStore } from './invite-store';
+import {
+  INVITE_VOICE_MAX_MS,
+  INVITE_VOICE_MIN_MS,
+  INVITE_VOICE_TTL_MS,
+} from './invites.constants';
 import type {
   CreatedInvite,
   InviteAcceptance,
   InvitePreview,
   InviteTarget,
+  InviteVoice,
 } from './invites.types';
 
 /** Même réponse pour un lien inconnu, expiré ou devenu caduc : rien à deviner. */
@@ -33,11 +41,13 @@ export interface AcceptedInvite {
   group: { id: string; name: string; memberIds: string[] } | null;
 }
 
-function toCreated(invite: Invite): CreatedInvite {
+/** Ce qu'on dit d'un mot vocal : de quoi l'écouter, sa durée et son onde. */
+function toInviteVoice(attachment: Attachment | null): InviteVoice | null {
+  if (!attachment?.voice) return null;
   return {
-    token: invite.token,
-    target: invite.target,
-    expiresAt: new Date(invite.expiresAt).toISOString(),
+    url: attachment.url,
+    durationMs: attachment.voice.durationMs,
+    waveform: attachment.voice.waveform,
   };
 }
 
@@ -54,6 +64,7 @@ export class InvitesService {
     @InjectPrisma() private readonly prisma: PrismaClient,
     private readonly friendsService: FriendsService,
     private readonly groupsService: GroupsService,
+    private readonly attachmentsService: AttachmentsService,
   ) {}
 
   /** L'invitation de `userId` vers `target` (la même tant qu'elle vaut, sauf `renew`). */
@@ -65,7 +76,33 @@ export class InvitesService {
     if (target.type === 'group') {
       await this.groupsService.assertCanInvite(userId, target.groupId);
     }
-    return toCreated(this.store.issue(userId, target, { renew }));
+    return this.toCreated(this.store.issue(userId, target, { renew }));
+  }
+
+  /**
+   * Attache un mot vocal (déjà envoyé : `POST /attachments`) aux invitations
+   * de `userId` vers `target`, ou le retire (`null`). Le précédent est effacé.
+   */
+  async setVoice(
+    userId: string,
+    target: InviteTarget,
+    attachmentId: string | null,
+  ): Promise<{ voice: InviteVoice | null }> {
+    if (target.type === 'group') {
+      await this.groupsService.assertCanInvite(userId, target.groupId);
+    }
+    const attachment = attachmentId ? this.findVoiceNote(attachmentId) : null;
+    if (attachment) {
+      // Il vit autant que le mot vocal, pas plus.
+      const until = new Date(Date.now() + INVITE_VOICE_TTL_MS).toISOString();
+      this.attachmentsService.expireAt([attachment], until);
+    }
+
+    const previous = this.store.setVoice(userId, target, attachment);
+    if (previous && previous.id !== attachment?.id) {
+      void this.attachmentsService.discard([previous]);
+    }
+    return { voice: toInviteVoice(attachment) };
   }
 
   /** Désactive son invitation avant l'heure. */
@@ -89,6 +126,7 @@ export class InvitesService {
         group: null,
         expiresAt,
         status: isOwn ? 'own' : isFriend ? 'done' : 'pending',
+        voice: this.voiceOf(invite),
       };
     }
 
@@ -100,6 +138,7 @@ export class InvitesService {
       group: { ...shown, memberCount: memberIds.length },
       expiresAt,
       status: isOwn ? 'own' : memberIds.includes(userId) ? 'done' : 'pending',
+      voice: this.voiceOf(invite),
     };
   }
 
@@ -151,6 +190,41 @@ export class InvitesService {
       }
       throw error;
     }
+  }
+
+  private toCreated(invite: Invite): CreatedInvite {
+    return {
+      token: invite.token,
+      target: invite.target,
+      expiresAt: new Date(invite.expiresAt).toISOString(),
+      voice: this.voiceOf(invite),
+    };
+  }
+
+  /** Le mot vocal de l'invitation, si son fichier existe encore. */
+  private voiceOf(invite: Invite): InviteVoice | null {
+    const attachment = this.store.voiceOf(invite.creatorId, invite.target);
+    return attachment && this.attachmentsService.findPublic(attachment.id)
+      ? toInviteVoice(attachment)
+      : null;
+  }
+
+  /** Un vocal court, encore disponible : sinon, la raison du refus. */
+  private findVoiceNote(attachmentId: string): Attachment {
+    const attachment =
+      this.attachmentsService.findPublic(attachmentId)?.attachment;
+    if (!attachment?.voice) {
+      throw new BadRequestException(
+        'Ce mot vocal n’est plus disponible : enregistrez-le à nouveau',
+      );
+    }
+    const { durationMs } = attachment.voice;
+    if (durationMs < INVITE_VOICE_MIN_MS || durationMs > INVITE_VOICE_MAX_MS) {
+      throw new BadRequestException(
+        `Un mot vocal dure ${INVITE_VOICE_MAX_MS / 1000} secondes au plus`,
+      );
+    }
+    return attachment;
   }
 
   private findOrGone(token: string): Invite {

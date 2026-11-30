@@ -5,6 +5,17 @@ import type { PublicUser } from '../social/social.types';
 export type InviteTarget =
   { type: 'friend' } | { type: 'group'; groupId: string };
 
+/**
+ * Mot vocal de l'auteur (« Viens, on t'attend ! »), entendu par l'invité
+ * avant d'accepter. Le fichier se lit à `url` (relative à l'API).
+ */
+export interface InviteVoice {
+  url: string;
+  durationMs: number;
+  /** Amplitudes de 0 à 100. */
+  waveform: number[];
+}
+
 /** Invitation créée (ou toujours valable), à partager par lien ou QR code. */
 export interface CreatedInvite {
   /** Le lien est `/invitation/<token>` sur le front. */
@@ -12,6 +23,8 @@ export interface CreatedInvite {
   target: InviteTarget;
   /** Date ISO 8601 à laquelle le lien cesse de fonctionner. */
   expiresAt: string;
+  /** Le mot vocal qui l'accompagne, s'il y en a un. */
+  voice: InviteVoice | null;
 }
 
 /** Ce qu'on montre d'un groupe à qui reçoit une invitation à le rejoindre. */
@@ -37,6 +50,8 @@ export interface InvitePreview {
   group: InviteGroup | null;
   expiresAt: string;
   status: InviteStatus;
+  /** Le mot vocal de l'auteur, à écouter avant d'accepter. */
+  voice: InviteVoice | null;
 }
 
 /** Conversation ouverte par l'invitation acceptée. */

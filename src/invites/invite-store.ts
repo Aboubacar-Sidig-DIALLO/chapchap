@@ -1,6 +1,18 @@
 import { randomBytes } from 'node:crypto';
-import { INVITE_TOKEN_BYTES, INVITE_TTL_MS } from './invites.constants';
+import type { Attachment } from '../attachments/attachment.types';
+import {
+  INVITE_TOKEN_BYTES,
+  INVITE_TTL_MS,
+  INVITE_VOICE_TTL_MS,
+} from './invites.constants';
 import type { InviteTarget } from './invites.types';
+
+/** Le mot vocal d'un auteur pour une cible : il accompagne chacun de ses liens. */
+interface VoiceNote {
+  attachment: Attachment;
+  /** Horodatage (ms) d'expiration. */
+  expiresAt: number;
+}
 
 export interface Invite {
   token: string;
@@ -29,6 +41,11 @@ function slotOf(creatorId: string, target: InviteTarget) {
 export class InviteStore {
   private readonly byToken = new Map<string, Invite>();
   private readonly tokenBySlot = new Map<string, string>();
+  /**
+   * Mots vocaux, par auteur et par cible (et non par lien) : renouveler le
+   * lien, ou en refaire un après expiration, garde le même mot.
+   */
+  private readonly voiceBySlot = new Map<string, VoiceNote>();
 
   constructor(private readonly generateToken: () => string = randomToken) {}
 
@@ -72,10 +89,50 @@ export class InviteStore {
     return true;
   }
 
-  /** Oublie les invitations expirées. */
+  /**
+   * Attache (ou retire, `null`) le mot vocal des invitations de `creatorId`
+   * vers `target`, pour `INVITE_VOICE_TTL_MS`. Renvoie le précédent, à effacer.
+   */
+  setVoice(
+    creatorId: string,
+    target: InviteTarget,
+    attachment: Attachment | null,
+    now = Date.now(),
+  ): Attachment | null {
+    const slot = slotOf(creatorId, target);
+    const previous = this.voiceBySlot.get(slot)?.attachment ?? null;
+    if (attachment) {
+      this.voiceBySlot.set(slot, {
+        attachment,
+        expiresAt: now + INVITE_VOICE_TTL_MS,
+      });
+    } else {
+      this.voiceBySlot.delete(slot);
+    }
+    return previous;
+  }
+
+  /** Le mot vocal qui accompagne les invitations de `creatorId` vers `target`, s'il vaut encore. */
+  voiceOf(
+    creatorId: string,
+    target: InviteTarget,
+    now = Date.now(),
+  ): Attachment | null {
+    const slot = slotOf(creatorId, target);
+    const note = this.voiceBySlot.get(slot);
+    if (!note) return null;
+    if (note.expiresAt > now) return note.attachment;
+    this.voiceBySlot.delete(slot);
+    return null;
+  }
+
+  /** Oublie les invitations et les mots vocaux expirés. */
   prune(now = Date.now()) {
     for (const invite of this.byToken.values()) {
       if (invite.expiresAt <= now) this.delete(invite);
+    }
+    for (const [slot, note] of this.voiceBySlot) {
+      if (note.expiresAt <= now) this.voiceBySlot.delete(slot);
     }
   }
 

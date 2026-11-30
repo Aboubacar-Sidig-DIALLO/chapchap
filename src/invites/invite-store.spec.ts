@@ -1,5 +1,5 @@
 import { InviteStore } from './invite-store';
-import { INVITE_TTL_MS } from './invites.constants';
+import { INVITE_TTL_MS, INVITE_VOICE_TTL_MS } from './invites.constants';
 
 const now = Date.parse('2026-01-01T12:00:00.000Z');
 const friend = { type: 'friend' } as const;
@@ -65,5 +65,40 @@ describe('InviteStore (invitations éphémères)', () => {
     const { token } = store.issue('alice', friend);
     expect(token).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(store.issue('alice', friend, { renew: true }).token).not.toBe(token);
+  });
+
+  describe('mot vocal', () => {
+    const hello = {
+      id: 'v1',
+      name: 'vocal.webm',
+      mimeType: 'audio/webm',
+      size: 1,
+      url: '/attachments/v1',
+      voice: { durationMs: 4000, waveform: [] },
+    };
+
+    it('accompagne les liens de son auteur, renouvelés compris', () => {
+      const store = storeWithTokens();
+      store.issue('alice', friend, { now });
+      expect(store.setVoice('alice', friend, hello, now)).toBeNull();
+
+      store.issue('alice', friend, { renew: true, now });
+      expect(store.voiceOf('alice', friend, now)).toBe(hello);
+      // Propre à chaque cible, et à chaque auteur.
+      expect(store.voiceOf('alice', group, now)).toBeNull();
+      expect(store.voiceOf('bob', friend, now)).toBeNull();
+    });
+
+    it('se retire (le précédent est rendu, à effacer) et expire', () => {
+      const store = storeWithTokens();
+      store.setVoice('alice', friend, hello, now);
+      expect(store.setVoice('alice', friend, null, now)).toBe(hello);
+      expect(store.voiceOf('alice', friend, now)).toBeNull();
+
+      store.setVoice('alice', friend, hello, now);
+      expect(
+        store.voiceOf('alice', friend, now + INVITE_VOICE_TTL_MS),
+      ).toBeNull();
+    });
   });
 });

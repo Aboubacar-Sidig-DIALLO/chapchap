@@ -8,13 +8,23 @@ export const inviteTokenSchema = z
   .string()
   .regex(INVITE_TOKEN_PATTERN, 'Lien d’invitation invalide');
 
+const inviteTargetSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('friend') }),
+  z.object({ type: z.literal('group'), groupId: idSchema }),
+]);
+
 export const createInviteSchema = z.object({
-  target: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('friend') }),
-    z.object({ type: z.literal('group'), groupId: idSchema }),
-  ]),
+  target: inviteTargetSchema,
   /** Remplace l'invitation encore valable par une nouvelle (l'ancien lien cesse de marcher). */
   renew: z.boolean().default(false),
 });
 
 export type CreateInviteInput = z.infer<typeof createInviteSchema>;
+
+/** Le mot vocal de ses invitations vers `target` : un vocal déjà envoyé (`POST /attachments`), ou `null` pour le retirer. */
+export const inviteVoiceSchema = z.object({
+  target: inviteTargetSchema,
+  attachmentId: idSchema.nullable(),
+});
+
+export type InviteVoiceInput = z.infer<typeof inviteVoiceSchema>;

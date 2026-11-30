@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Put,
 } from '@nestjs/common';
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -16,12 +17,15 @@ import {
   type CreateInviteInput,
   createInviteSchema,
   inviteTokenSchema,
+  type InviteVoiceInput,
+  inviteVoiceSchema,
 } from './invites.schemas';
 import { InvitesService } from './invites.service';
 import type {
   CreatedInvite,
   InviteAcceptance,
   InvitePreview,
+  InviteVoice,
 } from './invites.types';
 
 const tokenPipe = new ZodValidationPipe(inviteTokenSchema);
@@ -49,6 +53,23 @@ export class InvitesController {
     @Body(new ZodValidationPipe(createInviteSchema)) body: CreateInviteInput,
   ): Promise<CreatedInvite> {
     return this.invitesService.create(session.user.id, body.target, body.renew);
+  }
+
+  /**
+   * `PUT /invites/voice` : le mot vocal de ses invitations vers `target`
+   * (« Viens, on t'attend ! »), ou `attachmentId: null` pour le retirer. Il
+   * accompagne aussi les liens renouvelés, pendant 30 minutes.
+   */
+  @Put('voice')
+  setVoice(
+    @Session() session: UserSession,
+    @Body(new ZodValidationPipe(inviteVoiceSchema)) body: InviteVoiceInput,
+  ): Promise<{ voice: InviteVoice | null }> {
+    return this.invitesService.setVoice(
+      session.user.id,
+      body.target,
+      body.attachmentId,
+    );
   }
 
   /** `GET /invites/:token` : ce à quoi invite le lien, vu par celui qui l'ouvre. */
