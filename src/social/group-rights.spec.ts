@@ -1,6 +1,7 @@
 import {
   actionsOfMessage,
   ALL_ALLOWED,
+  canInvite,
   restrictionError,
   rightsOf,
   roleOf,
@@ -12,6 +13,24 @@ describe('group rights', () => {
       expect(roleOf('ana', { userId: 'ana', role: 'MEMBER' })).toBe('owner');
       expect(roleOf('ana', { userId: 'bob', role: 'ADMIN' })).toBe('admin');
       expect(roleOf('ana', { userId: 'eve', role: 'MEMBER' })).toBe('member');
+    });
+  });
+
+  describe('canInvite', () => {
+    const members = [
+      { userId: 'ana', role: 'MEMBER' as const },
+      { userId: 'bob', role: 'ADMIN' as const },
+      { userId: 'eve', role: 'MEMBER' as const },
+    ];
+
+    it('réserve les invitations au propriétaire et aux administrateurs', () => {
+      expect(canInvite('ana', members, 'ana')).toBe(true);
+      expect(canInvite('ana', members, 'bob')).toBe(true);
+      expect(canInvite('ana', members, 'eve')).toBe(false);
+    });
+
+    it("rend caduques les invitations d'un auteur parti du groupe", () => {
+      expect(canInvite('ana', members, 'zoe')).toBe(false);
     });
   });
 

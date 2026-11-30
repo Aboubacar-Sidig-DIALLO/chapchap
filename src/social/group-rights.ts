@@ -101,6 +101,20 @@ export function roleOf(
 }
 
 /**
+ * Le propriétaire et les administrateurs ajoutent des membres. Leurs
+ * invitations ne valent que tant qu'ils en ont le droit : un auteur parti ou
+ * destitué les rend caduques.
+ */
+export function canInvite(
+  ownerId: string | null,
+  members: { userId: string; role: StoredRole }[],
+  userId: string,
+): boolean {
+  const member = members.find((item) => item.userId === userId);
+  return member !== undefined && roleOf(ownerId, member) !== 'member';
+}
+
+/**
  * Ce qu'un membre peut faire. Le propriétaire et les administrateurs ne sont
  * jamais restreints ; un simple membre l'est par le groupe d'abord (l'action
  * est réservée aux administrateurs), puis à titre personnel.

@@ -15,6 +15,7 @@ import { FriendsService } from './friends.service';
 import { GroupPhotosService } from './group-photos.service';
 import {
   ALL_ALLOWED,
+  canInvite,
   groupPermissions,
   memberPermissions,
   roleOf,
@@ -25,10 +26,10 @@ import { OngoingCallsService } from './ongoing-calls.service';
 import { GROUP_MAX_MEMBERS, PUBLIC_USER_SELECT } from './social.constants';
 import type { GroupPermissions, GroupSummary } from './social.types';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+export type Db = PrismaClient | Prisma.TransactionClient;
 
 /** Ordre d'ancienneté des membres : le premier arrivé d'abord. */
-const BY_SENIORITY = [
+export const BY_SENIORITY = [
   { joinedAt: 'asc' },
   { userId: 'asc' },
 ] satisfies Prisma.GroupMemberOrderByWithRelationInput[];
@@ -45,17 +46,25 @@ const GROUP_INCLUDE = {
     },
     orderBy: BY_SENIORITY,
   },
+  invitations: {
+    select: {
+      inviterId: true,
+      createdAt: true,
+      invitee: { select: PUBLIC_USER_SELECT },
+      inviter: { select: PUBLIC_USER_SELECT },
+    },
+    orderBy: { createdAt: 'asc' },
+  },
 } satisfies Prisma.GroupInclude;
 
 type GroupWithMembers = Prisma.GroupGetPayload<{
   include: typeof GROUP_INCLUDE;
 }>;
 
-/** Un groupe modifié, et ceux à prévenir. */
-export interface GroupChange {
+/** Un groupe et ceux qu'on vient d'y inviter, à prévenir. */
+export interface GroupInvited {
   group: GroupSummary;
-  /** Nouveaux membres (ajout) : on leur annonce le groupe. */
-  addedIds: string[];
+  invitedIds: string[];
 }
 
 /** Changement de rôle ou de restrictions d'un membre. */
@@ -83,9 +92,12 @@ const REQUIRED_ROLE = {
 /**
  * Groupes d'amis. Chaque groupe a un propriétaire, toujours membre, qui le
  * renomme, change sa photo, gère ses membres, leurs rôles et leurs
- * autorisations. Ses administrateurs l'aident : ils ajoutent des membres et
+ * autorisations. Ses administrateurs l'aident : ils invitent des membres et
  * suppriment des messages. Pour partir, le propriétaire désigne son
  * successeur ; le dernier à partir supprime le groupe.
+ *
+ * Nul n'entre dans un groupe sans l'avoir choisi : ses amis y sont invités
+ * (voir `GroupInvitationsService`), ou il suit un lien d'invitation.
  */
 @Injectable()
 export class GroupsService {
@@ -168,24 +180,31 @@ export class GroupsService {
     return memberIdsOf(this.prisma, groupId);
   }
 
-  /** Crée un groupe avec des amis du créateur, qui en devient le propriétaire. */
+  /**
+   * Crée un groupe dont le créateur est le propriétaire, et seul membre : ses
+   * amis choisis y sont invités, ils le rejoindront en acceptant.
+   */
   async create(
     userId: string,
     { name, memberIds }: { name: string; memberIds: string[] },
-  ): Promise<GroupSummary> {
+  ): Promise<GroupInvited> {
     const friendIds = await this.validFriendIds(userId, memberIds);
 
     const group = await this.prisma.group.create({
       data: {
         name,
         ownerId: userId,
-        members: {
-          create: [userId, ...friendIds].map((id) => ({ userId: id })),
+        members: { create: { userId } },
+        invitations: {
+          create: friendIds.map((inviteeId) => ({
+            inviteeId,
+            inviterId: userId,
+          })),
         },
       },
       include: GROUP_INCLUDE,
     });
-    return this.toSummary(group);
+    return { group: this.toSummary(group), invitedIds: friendIds };
   }
 
   /** Renomme le groupe (propriétaire). */
@@ -240,38 +259,49 @@ export class GroupsService {
   }
 
   /**
-   * Ajoute au groupe des amis de celui qui ajoute (propriétaire ou
-   * administrateur).
+   * Invite au groupe des amis de celui qui invite (propriétaire ou
+   * administrateur). Inviter à nouveau quelqu'un qui n'a pas encore répondu
+   * renouvelle son invitation, au nom du nouvel auteur.
    */
-  async addMembers(
+  async invite(
     userId: string,
     groupId: string,
     memberIds: string[],
-  ): Promise<GroupChange> {
+  ): Promise<GroupInvited> {
     const friendIds = await this.validFriendIds(userId, memberIds);
 
-    const addedIds = await this.prisma.$transaction(async (tx) => {
+    const invitedIds = await this.prisma.$transaction(async (tx) => {
       await this.require(tx, userId, groupId, 'manager');
       const currentIds = new Set(await memberIdsOf(tx, groupId));
       const newIds = friendIds.filter((id) => !currentIds.has(id));
-      if (currentIds.size + newIds.length > GROUP_MAX_MEMBERS) {
+      if (newIds.length === 0) {
+        throw new BadRequestException('Ces amis font déjà partie du groupe');
+      }
+      // Les invitations en attente réservent leur place.
+      const otherPending = await tx.groupInvitation.count({
+        where: { groupId, inviteeId: { notIn: newIds } },
+      });
+      if (currentIds.size + otherPending + newIds.length > GROUP_MAX_MEMBERS) {
         throw new BadRequestException(
-          `Un groupe compte au plus ${GROUP_MAX_MEMBERS} membres`,
+          `Un groupe compte au plus ${GROUP_MAX_MEMBERS} membres, invitations en attente comprises`,
         );
       }
-      await tx.groupMember.createMany({
-        data: newIds.map((id) => ({ groupId, userId: id })),
-        skipDuplicates: true,
-      });
+      for (const inviteeId of newIds) {
+        await tx.groupInvitation.upsert({
+          where: { groupId_inviteeId: { groupId, inviteeId } },
+          create: { groupId, inviteeId, inviterId: userId },
+          update: { inviterId: userId, createdAt: new Date() },
+        });
+      }
       return newIds;
     });
 
-    return { group: await this.get(userId, groupId), addedIds };
+    return { group: await this.get(userId, groupId), invitedIds };
   }
 
   /**
    * Vérifie que `userId` peut inviter dans le groupe par un lien : les mêmes
-   * que ceux qui ajoutent des membres (propriétaire ou administrateur).
+   * que ceux qui invitent des membres (propriétaire ou administrateur).
    */
   async assertCanInvite(userId: string, groupId: string): Promise<void> {
     await this.require(this.prisma, userId, groupId, 'manager');
@@ -317,6 +347,10 @@ export class GroupsService {
         );
       }
       await tx.groupMember.create({ data: { groupId, userId } });
+      // Entré par le lien : l'invitation qu'il avait peut-être reçue n'a plus d'objet.
+      await tx.groupInvitation.deleteMany({
+        where: { groupId, inviteeId: userId },
+      });
       return { joined: true, memberIds: [...memberIds, userId] };
     });
   }
@@ -439,32 +473,13 @@ export class GroupsService {
     return this.toSummary(group);
   }
 
-  /**
-   * Le groupe, si `userId` y a le rôle requis ; sinon une erreur explicite
-   * (introuvable pour qui n'en est pas membre).
-   */
-  private async require(
+  private require(
     db: Db,
     userId: string,
     groupId: string,
-    required: keyof typeof REQUIRED_ROLE,
+    required: RequiredRole,
   ) {
-    const member = await db.groupMember.findUnique({
-      where: { groupId_userId: { groupId, userId } },
-      select: {
-        userId: true,
-        role: true,
-        group: { select: { ownerId: true, photo: true } },
-      },
-    });
-    if (!member) throw new NotFoundException(NOT_FOUND);
-
-    const { roles, error } = REQUIRED_ROLE[required];
-    const role = roleOf(member.group.ownerId, member);
-    if (!(roles as readonly string[]).includes(role)) {
-      throw new ForbiddenException(error);
-    }
-    return member.group;
+    return requireRole(db, userId, groupId, required);
   }
 
   /** Amis de `userId` à mettre dans un groupe (sans doublon ni lui-même). */
@@ -491,14 +506,53 @@ export class GroupsService {
         role: roleOf(group.ownerId, member),
         permissions: memberPermissions(member),
       })),
+      pendingInvitations: group.invitations
+        .filter((invitation) =>
+          canInvite(group.ownerId, group.members, invitation.inviterId),
+        )
+        .map((invitation) => ({
+          user: invitation.invitee,
+          invitedBy: invitation.inviter,
+          createdAt: invitation.createdAt.toISOString(),
+        })),
       permissions: groupPermissions(group),
       call: this.ongoingCalls.get(groupKey(group.id)),
     };
   }
 }
 
+export type RequiredRole = keyof typeof REQUIRED_ROLE;
+
+/**
+ * Le groupe, si `userId` y a le rôle requis ; sinon une erreur explicite
+ * (introuvable pour qui n'en est pas membre).
+ */
+export async function requireRole(
+  db: Db,
+  userId: string,
+  groupId: string,
+  required: RequiredRole,
+) {
+  const member = await db.groupMember.findUnique({
+    where: { groupId_userId: { groupId, userId } },
+    select: {
+      userId: true,
+      role: true,
+      group: { select: { ownerId: true, photo: true } },
+    },
+  });
+  if (!member) throw new NotFoundException(NOT_FOUND);
+
+  const { roles, error } = REQUIRED_ROLE[required];
+  const role = roleOf(member.group.ownerId, member);
+  if (!(roles as readonly string[]).includes(role)) {
+    throw new ForbiddenException(error);
+  }
+  return member.group;
+}
+
 /** Membres d'un groupe, du plus ancien au plus récent. */
-async function memberIdsOf(db: Db, groupId: string): Promise<string[]> {
+export async function memberIdsOf(db: Db, groupId: string): Promise<string[]> {
   const members = await db.groupMember.findMany({
     where: { groupId },
     select: { userId: true },

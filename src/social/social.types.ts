@@ -92,6 +92,14 @@ export interface GroupMemberSummary extends PublicUser {
   permissions: GroupPermissions;
 }
 
+/** Quelqu'un invité dans un groupe, qui n'a pas encore répondu. */
+export interface PendingGroupInvitation {
+  user: PublicUser;
+  invitedBy: PublicUser;
+  /** Date ISO 8601. */
+  createdAt: string;
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
@@ -103,10 +111,35 @@ export interface GroupSummary {
   createdAt: string;
   /** Par ordre d'arrivée. */
   members: GroupMemberSummary[];
+  /** Invités qui n'ont pas encore répondu, du plus ancien au plus récent. */
+  pendingInvitations: PendingGroupInvitation[];
   /** Ce que tous les simples membres peuvent faire. */
   permissions: GroupPermissions;
   /** Appel en cours dans le groupe, visible sans y entrer. */
   call: OngoingCall | null;
+}
+
+/** Membre d'un groupe tel que le voit un invité : qui il rejoindrait. */
+export interface InvitationGroupMember extends PublicUser {
+  role: GroupRole;
+}
+
+/**
+ * Invitation reçue à rejoindre un groupe : de quoi décider en connaissance
+ * de cause (le groupe, ses membres, qui invite).
+ */
+export interface GroupInvitation {
+  id: string;
+  group: {
+    id: string;
+    name: string;
+    photoUrl: string | null;
+    /** Par ordre d'arrivée. */
+    members: InvitationGroupMember[];
+  };
+  invitedBy: PublicUser;
+  /** Date ISO 8601. */
+  createdAt: string;
 }
 
 /** Résultat d'une action sur un lien d'amitié. */
@@ -120,10 +153,15 @@ export interface FriendshipChange {
 export type SocialNotice =
   | { type: 'friend-request'; user: PublicUser }
   | { type: 'friend-accepted'; user: PublicUser }
-  | { type: 'group-added'; user: PublicUser; groupName: string }
+  /** `user` vous invite à rejoindre ce groupe : à accepter ou refuser. */
+  | {
+      type: 'group-invitation';
+      user: PublicUser;
+      group: { id: string; name: string };
+    }
   /**
-   * `user` a accepté votre invitation (lien ou QR code) : vous êtes amis
-   * (`group: null`), ou il a rejoint ce groupe.
+   * `user` a accepté votre invitation (lien, QR code ou invitation de
+   * groupe) : vous êtes amis (`group: null`), ou il a rejoint ce groupe.
    */
   | {
       type: 'invite-accepted';

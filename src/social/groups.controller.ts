@@ -17,18 +17,19 @@ import { Session, type UserSession } from '@thallesp/nestjs-better-auth';
 import { memoryStorage } from 'multer';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { groupKey } from './conversation-access.service';
-import { GroupsService } from './groups.service';
+import { GroupInvitationsService } from './group-invitations.service';
+import { type GroupInvited, GroupsService } from './groups.service';
 import { SocialEvents } from './social-events.service';
 import { SocialGateway } from './social.gateway';
 import { GROUP_PHOTO_MAX_SIZE } from './social.constants';
 import {
-  type AddGroupMembersInput,
-  addGroupMembersSchema,
   type CreateGroupInput,
   createGroupSchema,
   type GroupPermissionsInput,
   groupPermissionsSchema,
   idSchema,
+  type InviteToGroupInput,
+  inviteToGroupSchema,
   type LeaveGroupInput,
   leaveGroupSchema,
   type RenameGroupInput,
@@ -51,6 +52,7 @@ const groupIdPipe = new ZodValidationPipe(idSchema);
 export class GroupsController {
   constructor(
     private readonly groupsService: GroupsService,
+    private readonly groupInvitations: GroupInvitationsService,
     private readonly socialGateway: SocialGateway,
     private readonly socialEvents: SocialEvents,
   ) {}
@@ -70,22 +72,20 @@ export class GroupsController {
     return this.groupsService.get(session.user.id, groupId);
   }
 
-  /** `POST /groups` : crée un groupe avec des amis, prévenus en temps réel. */
+  /**
+   * `POST /groups` : crée un groupe et y invite des amis, prévenus en temps
+   * réel ; ils le rejoindront en acceptant.
+   */
   @Post()
   async create(
     @Session() session: UserSession,
     @Body(new ZodValidationPipe(createGroupSchema)) body: CreateGroupInput,
   ): Promise<GroupSummary> {
-    const me = session.user.id;
-    const group = await this.groupsService.create(me, body);
-    this.announceNewMembers(
-      session,
-      group,
-      group.members.map((member) => member.id).filter((id) => id !== me),
-    );
+    const created = await this.groupsService.create(session.user.id, body);
+    this.announceInvitations(session, created);
     // Mes autres onglets et appareils se mettent à jour, sans annonce.
-    this.socialGateway.notifyChange([me]);
-    return group;
+    this.socialGateway.notifyChange([session.user.id]);
+    return created.group;
   }
 
   /** `PATCH /groups/:groupId` : renomme le groupe (propriétaire). */
@@ -166,22 +166,47 @@ export class GroupsController {
     return group;
   }
 
-  /** `POST /groups/:groupId/members` : ajoute des amis au groupe (propriétaire ou administrateur). */
-  @Post(':groupId/members')
-  async addMembers(
+  /**
+   * `POST /groups/:groupId/invitations` : invite des amis dans le groupe
+   * (propriétaire ou administrateur). Ils y entreront en acceptant.
+   */
+  @Post(':groupId/invitations')
+  async invite(
     @Session() session: UserSession,
     @Param('groupId', groupIdPipe) groupId: string,
-    @Body(new ZodValidationPipe(addGroupMembersSchema))
-    body: AddGroupMembersInput,
+    @Body(new ZodValidationPipe(inviteToGroupSchema)) body: InviteToGroupInput,
   ): Promise<GroupSummary> {
-    const { group, addedIds } = await this.groupsService.addMembers(
+    const invited = await this.groupsService.invite(
       session.user.id,
       groupId,
       body.memberIds,
     );
-    this.announceNewMembers(session, group, addedIds);
-    this.notifyMembers(group, addedIds);
-    return group;
+    this.announceInvitations(session, invited);
+    // Les membres voient les invitations en attente dans la fiche du groupe.
+    this.socialGateway.notifyChange(
+      invited.group.members.map((member) => member.id),
+    );
+    return invited.group;
+  }
+
+  /**
+   * `DELETE /groups/:groupId/invitations/:userId` : annule l'invitation
+   * envoyée à `userId` (propriétaire ou administrateur).
+   */
+  @Delete(':groupId/invitations/:userId')
+  @HttpCode(204)
+  async cancelInvitation(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+  ): Promise<void> {
+    const memberIds = await this.groupInvitations.cancel(
+      session.user.id,
+      groupId,
+      userId,
+    );
+    // L'invitation disparaît chez l'invité, sans annonce.
+    this.socialGateway.notifyChange([userId, ...memberIds]);
   }
 
   /**
@@ -254,29 +279,21 @@ export class GroupsController {
     if (remainingIds.length > 0) this.socialEvents.groupUpdated(groupId);
   }
 
-  /** Annonce le groupe à ceux qui viennent d'y être ajoutés. */
-  private announceNewMembers(
+  /** Annonce l'invitation à ceux qui viennent de la recevoir. */
+  private announceInvitations(
     session: UserSession,
-    group: GroupSummary,
-    userIds: string[],
+    { group, invitedIds }: GroupInvited,
   ) {
-    this.socialGateway.notifyChange(userIds, {
-      type: 'group-added',
+    this.socialGateway.notifyChange(invitedIds, {
+      type: 'group-invitation',
       user: toPublicUser(session.user),
-      groupName: group.name,
+      group: { id: group.id, name: group.name },
     });
   }
 
-  /**
-   * Mise à jour silencieuse pour les membres (sauf `exceptIds`, déjà
-   * prévenus), et pour les conversations ouvertes du groupe.
-   */
-  private notifyMembers(group: GroupSummary, exceptIds: string[] = []) {
-    this.socialGateway.notifyChange(
-      group.members
-        .map((member) => member.id)
-        .filter((id) => !exceptIds.includes(id)),
-    );
+  /** Mise à jour silencieuse pour les membres, et les conversations ouvertes du groupe. */
+  private notifyMembers(group: GroupSummary) {
+    this.socialGateway.notifyChange(group.members.map((member) => member.id));
     this.socialEvents.groupUpdated(group.id);
   }
 }

@@ -143,11 +143,12 @@ export function socialNotification(
         title: notice.user.name,
         body: 'A accepté votre demande d’ami',
       };
-    case 'group-added':
+    case 'group-invitation':
       return {
         ...base,
-        title: notice.groupName,
-        body: `${notice.user.name} vous a ajouté au groupe`,
+        tag: `social:group-invitation:${notice.group.id}`,
+        title: notice.group.name,
+        body: `${notice.user.name} vous invite à rejoindre le groupe`,
       };
     case 'invite-accepted':
       return notice.group

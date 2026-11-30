@@ -46,9 +46,10 @@ export const renameGroupSchema = z.object({ name: groupNameSchema });
 
 export type RenameGroupInput = z.infer<typeof renameGroupSchema>;
 
-export const addGroupMembersSchema = z.object({ memberIds: memberIdsSchema });
+/** Amis à inviter dans un groupe : ils y entreront en acceptant. */
+export const inviteToGroupSchema = z.object({ memberIds: memberIdsSchema });
 
-export type AddGroupMembersInput = z.infer<typeof addGroupMembersSchema>;
+export type InviteToGroupInput = z.infer<typeof inviteToGroupSchema>;
 
 /** Écrire, envoyer des vocaux, lancer un appel : chaque action, permise ou non. */
 const permissionsSchema = z.object(

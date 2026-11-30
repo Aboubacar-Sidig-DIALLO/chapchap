@@ -4,6 +4,8 @@ import { AccountEventsListener } from './account-events.listener';
 import { ConversationAccessService } from './conversation-access.service';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
+import { GroupInvitationsController } from './group-invitations.controller';
+import { GroupInvitationsService } from './group-invitations.service';
 import { GroupPhotosController } from './group-photos.controller';
 import { GroupPhotosService } from './group-photos.service';
 import { GroupsController } from './groups.controller';
@@ -21,11 +23,17 @@ import { SocialGateway } from './social.gateway';
 @Module({
   // Ce qui est annoncé sur l'accueil l'est aussi par notification push.
   imports: [PushModule],
-  controllers: [FriendsController, GroupsController, GroupPhotosController],
+  controllers: [
+    FriendsController,
+    GroupsController,
+    GroupInvitationsController,
+    GroupPhotosController,
+  ],
   providers: [
     AccountEventsListener,
     FriendsService,
     GroupsService,
+    GroupInvitationsService,
     GroupPhotosService,
     SocialGateway,
     SocialEvents,
