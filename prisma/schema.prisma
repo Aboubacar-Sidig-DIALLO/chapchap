@@ -53,17 +53,23 @@ model User {
 
 /// Une session ouverte sur un appareil ; son jeton est porté par un cookie httpOnly.
 model Session {
-  id             String   @id
-  token          String   @unique
-  expiresAt      DateTime
-  ipAddress      String?
-  userAgent      String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String             @id
+  token             String             @unique
+  expiresAt         DateTime
+  ipAddress         String?
+  userAgent         String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  userId            String
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Session ouverte par un administrateur « en tant que » cet utilisateur : son identifiant.
-  impersonatedBy String?
+  impersonatedBy    String?
+  /// Dernière activité sur cet appareil (connexion temps réel ouverte ou fermée) : « il y a 2 min ».
+  lastActiveAt      DateTime?
+  /// Ville approximative à la connexion, si un proxy de confiance la fournit (voir `GEO_CITY_HEADER`).
+  location          String?
+  /// Abonnements push de cet appareil : supprimés avec la session (appareil déconnecté = plus de notification).
+  pushSubscriptions PushSubscription[]
 
   @@index([userId])
   @@map("session")
@@ -231,6 +237,9 @@ model PushSubscription {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// La session de l'appareil abonné : la déconnecter supprime l'abonnement.
+  sessionId String?
+  session   Session? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   /// Adresse du service push du navigateur ; unique : un navigateur appartient au dernier compte qui s'y est abonné.
   endpoint  String   @unique
   /// Clés de chiffrement fournies par le navigateur (le contenu est chiffré de bout en bout jusqu'à lui).
@@ -240,6 +249,7 @@ model PushSubscription {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+  @@index([sessionId])
   @@map("push_subscription")
 }
 

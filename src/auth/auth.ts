@@ -18,6 +18,8 @@ import {
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
 import { passkeys } from './passkeys';
+import { devices } from './devices/devices.plugin';
+import { sessionHooks } from './devices/session-hooks';
 import { qrLogin } from './qr-login/qr-login.plugin';
 import { userDeleteHooks } from './user-delete-hooks';
 
@@ -97,6 +99,11 @@ export const auth = betterAuth({
     // en base, si bien qu'une session fermée (changement d'email, suppression
     // du compte) l'est aussitôt sur tous les appareils, pas 5 minutes plus tard.
     cookieCache: { enabled: false },
+    // Pour « Mes appareils connectés » : ni l'un ni l'autre ne vient du client.
+    additionalFields: {
+      lastActiveAt: { type: 'date', required: false, input: false },
+      location: { type: 'string', required: false, input: false },
+    },
   },
 
   user: {
@@ -113,6 +120,8 @@ export const auth = betterAuth({
   },
 
   databaseHooks: {
+    // Une session = un appareil connecté (voir le plugin `devices`).
+    session: sessionHooks,
     user: {
       create: {
         before: (user) =>
@@ -152,6 +161,8 @@ export const auth = betterAuth({
     qrLogin(),
     // Clés d'accès : empreinte ou visage, sans email ni mot de passe (`passkeys.ts`).
     passkeys(),
+    // Mes appareils connectés : la liste de ses sessions, et « Déconnecter » (`devices/`).
+    devices(),
     admin({
       defaultRole: 'user',
       adminRoles: ['admin'],

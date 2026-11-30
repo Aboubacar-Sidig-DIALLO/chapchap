@@ -60,14 +60,21 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Abonne ce navigateur. Déjà abonné pour un autre compte (changement
+   * Abonne ce navigateur, pour la session `sessionId` : quand elle prend fin
+   * (déconnexion, « Déconnecter » depuis un autre appareil), l'abonnement
+   * disparaît avec elle. Déjà abonné pour un autre compte (changement
    * d'utilisateur sur le même appareil), il passe au nouveau.
    */
-  async subscribe(userId: string, { endpoint, keys }: SubscriptionInput) {
+  async subscribe(
+    userId: string,
+    sessionId: string,
+    { endpoint, keys }: SubscriptionInput,
+  ) {
+    const owner = { userId, sessionId, p256dh: keys.p256dh, auth: keys.auth };
     await this.prisma.pushSubscription.upsert({
       where: { endpoint },
-      create: { userId, endpoint, p256dh: keys.p256dh, auth: keys.auth },
-      update: { userId, p256dh: keys.p256dh, auth: keys.auth },
+      create: { endpoint, ...owner },
+      update: owner,
     });
   }
 

@@ -48,4 +48,8 @@ export const AUTH_ERROR = {
   QR_LOGIN_BUSY: 'QR_LOGIN_BUSY',
   /** Clés d'accès : réservées aux comptes ordinaires, depuis leur propre session. */
   PASSKEY_NOT_ALLOWED: 'PASSKEY_NOT_ALLOWED',
+  /** Appareils connectés : une session « en tant que » ne déconnecte pas les appareils du compte. */
+  DEVICES_NOT_ALLOWED: 'DEVICES_NOT_ALLOWED',
+  /** Appareils connectés : celui d'où l'on agit se déconnecte par « Se déconnecter ». */
+  DEVICE_IS_CURRENT: 'DEVICE_IS_CURRENT',
 } as const;

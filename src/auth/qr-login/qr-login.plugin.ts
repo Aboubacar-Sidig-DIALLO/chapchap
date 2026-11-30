@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { AUTH_ERROR } from '../auth.constants';
 import { isAdmin } from '../roles';
 import { assertOwnOrdinarySession } from '../session-guards';
-import { deviceLabel } from './device-label';
+import { deviceLabel } from '../device-label';
 import { QR_LOGIN_TOKEN_PATTERN } from './qr-login.constants';
 import { QrLoginStore } from './qr-login-store';
 

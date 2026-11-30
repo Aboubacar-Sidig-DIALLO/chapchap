@@ -26,7 +26,8 @@ export class PushController {
     @Session() session: UserSession,
     @Body(new ZodValidationPipe(subscriptionSchema)) body: SubscriptionInput,
   ): Promise<void> {
-    await this.pushService.subscribe(session.user.id, body);
+    // Rattaché à cette session : la déconnecter (même à distance) coupe ses notifications.
+    await this.pushService.subscribe(session.user.id, session.session.id, body);
   }
 
   /** `DELETE /push/subscriptions` : désabonne ce navigateur (déconnexion, désactivation). */

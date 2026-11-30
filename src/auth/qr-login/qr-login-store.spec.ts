@@ -1,4 +1,4 @@
-import { deviceLabel } from './device-label';
+import { deviceLabel } from '../device-label';
 import {
   QR_LOGIN_CONFIRM_MS,
   QR_LOGIN_SETTLE_MS,
