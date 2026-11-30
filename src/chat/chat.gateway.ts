@@ -45,8 +45,10 @@ import {
   targetForOthers,
 } from './message-audience';
 import { MAX_MESSAGE_LENGTH, parseMessageDraft } from './message-draft';
+import type { MessagePublisher } from './message-publisher';
 import { parseReplyTo } from './replies';
 import type {
+  ChatMessage,
   ConversationInfo,
   MessageActionAck,
   SendMessageAck,
@@ -112,7 +114,8 @@ export class ChatGateway
     OnGatewayInit,
     OnGatewayConnection,
     OnGatewayDisconnect,
-    OnModuleDestroy
+    OnModuleDestroy,
+    MessagePublisher
 {
   // `!` : assigné par Nest après la construction (`@WebSocketServer`).
   @WebSocketServer()
@@ -246,6 +249,16 @@ export class ChatGateway
     }
 
     return { ok: true, message };
+  }
+
+  /**
+   * Un message déposé hors d'une connexion de chat (vocal envoyé à plusieurs
+   * depuis l'accueil) : il arrive chez tous ceux qui ont la conversation
+   * ouverte, son auteur compris, et ses destinataires en sont prévenus.
+   */
+  publish(conversation: Conversation, message: ChatMessage) {
+    this.server.to(conversation.key).emit('message:new', message);
+    notifyNewMessage(this.socialGateway, conversation, message);
   }
 
   /**

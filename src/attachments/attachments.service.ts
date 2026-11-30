@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { rm, readdir } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { copyFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   Injectable,
@@ -233,6 +233,32 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
       const stored = this.attachments.get(id);
       if (stored) stored.expiresAt = until;
     }
+  }
+
+  /**
+   * Une copie indépendante d'une pièce jointe (vocal envoyé à plusieurs) :
+   * son propre fichier, sa propre adresse, et donc sa propre durée de vie.
+   * Rien ne relie les copies entre elles, ni à leur original.
+   */
+  async duplicate(attachment: Attachment): Promise<Attachment> {
+    const source = this.findPublic(attachment.id);
+    if (!source) throw new Error(`Pièce jointe ${attachment.id} introuvable`);
+
+    const id = randomUUID();
+    const path = join(UPLOAD_DIR, id);
+    await copyFile(source.path, path);
+
+    const copy: Attachment = {
+      ...source.attachment,
+      id,
+      url: `/attachments/${id}`,
+    };
+    this.attachments.set(id, {
+      attachment: copy,
+      path,
+      expiresAt: source.expiresAt,
+    });
+    return copy;
   }
 
   /** Joint à un message à vue unique : l'adresse publique ne le sert plus. */

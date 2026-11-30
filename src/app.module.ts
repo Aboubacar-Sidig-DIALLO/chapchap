@@ -4,6 +4,7 @@ import { AdminModule } from './admin/admin.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { auth } from './auth/auth';
+import { BroadcastModule } from './broadcast/broadcast.module';
 import { setClientIp } from './auth/client-ip';
 import { CallModule } from './call/call.module';
 import { ChatModule } from './chat/chat.module';
@@ -28,6 +29,7 @@ import { TalkieModule } from './talkie/talkie.module';
     CallModule,
     TalkieModule,
     ScheduledModule,
+    BroadcastModule,
     AdminModule,
   ],
   controllers: [AppController],
