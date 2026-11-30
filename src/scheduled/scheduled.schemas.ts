@@ -28,6 +28,7 @@ export const scheduleMessageSchema = z
       .max(MAX_ATTACHMENTS_PER_MESSAGE)
       .default([]),
     viewOnce: z.boolean().default(false),
+    important: z.boolean().default(false),
     replyTo: z
       .object({ messageId: z.string(), atMs: z.number().optional() })
       .strict()

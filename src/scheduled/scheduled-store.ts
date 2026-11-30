@@ -81,6 +81,7 @@ export function toScheduledView(entry: ScheduledMessage): ScheduledMessageView {
     content: entry.content,
     attachments: entry.attachments,
     viewOnce: entry.viewOnce,
+    important: entry.important,
     ...(entry.replyTo && { replyTo: entry.replyTo }),
     scheduledAt: new Date(entry.scheduledAt).toISOString(),
     createdAt: new Date(entry.createdAt).toISOString(),

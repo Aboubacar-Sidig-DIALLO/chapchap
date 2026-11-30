@@ -213,7 +213,7 @@ export class ChatGateway
       this.attachmentsService.resolve(ids),
     );
     if (!draft.ok) return draft;
-    const { content, attachments, viewOnce } = draft;
+    const { content, attachments, viewOnce, important } = draft;
     const reply = parseReplyTo(payload.replyTo, (id) =>
       this.store(client).find(id),
     );
@@ -237,6 +237,7 @@ export class ChatGateway
         attachments,
         createdAt: new Date().toISOString(),
         ...(reply.replyTo && { replyTo: reply.replyTo }),
+        ...(important && { important: true as const }),
       },
       { recipientIds: recipientsOf(conversation, user.id), viewOnce },
     );

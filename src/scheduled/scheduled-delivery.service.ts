@@ -44,7 +44,7 @@ export class ScheduledDeliveryService {
   ) {}
 
   async deliver(entry: ScheduledMessage): Promise<Delivery> {
-    const { author, content, attachments, viewOnce } = entry;
+    const { author, content, attachments, viewOnce, important } = entry;
     const conversation = await this.conversationAccess.open(
       author.id,
       entry.ref,
@@ -74,6 +74,7 @@ export class ScheduledDeliveryService {
         attachments,
         createdAt: new Date().toISOString(),
         ...(replyTo && { replyTo }),
+        ...(important && { important: true as const }),
       },
       { recipientIds: recipientsOf(conversation, author.id), viewOnce },
     );

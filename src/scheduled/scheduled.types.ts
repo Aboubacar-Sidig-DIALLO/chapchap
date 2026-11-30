@@ -17,6 +17,8 @@ export interface ScheduledMessage {
   content: string;
   attachments: Attachment[];
   viewOnce: boolean;
+  /** Vocal marqué important. */
+  important: boolean;
   replyTo?: ReplyRef;
   /** Instants en millisecondes. */
   scheduledAt: number;
@@ -29,6 +31,8 @@ export interface ScheduledMessageView {
   content: string;
   attachments: Attachment[];
   viewOnce: boolean;
+  /** Vocal marqué important. */
+  important: boolean;
   replyTo?: ReplyRef;
   /** Dates ISO 8601. */
   scheduledAt: string;

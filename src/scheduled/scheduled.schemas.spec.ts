@@ -33,6 +33,7 @@ describe('scheduleMessageSchema', () => {
       content: 'Salut',
       attachmentIds: [],
       viewOnce: false,
+      important: false,
       scheduledAt: now,
     });
   });

@@ -79,6 +79,7 @@ export class ScheduleRequestService {
       content: draft.content,
       attachments: draft.attachments,
       viewOnce: draft.viewOnce,
+      important: draft.important,
       ...(reply.replyTo && { replyTo: reply.replyTo }),
       scheduledAt: input.scheduledAt,
       createdAt: Date.now(),

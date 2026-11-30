@@ -21,8 +21,8 @@ export interface PushNotification {
 
 /** Ce que contient un message, pour l'annoncer sans en dévoiler le contenu. */
 export type MessagePreview =
-  | { type: 'text' }
-  | { type: 'voice'; durationMs: number }
+  | { type: 'text'; important?: boolean }
+  | { type: 'voice'; durationMs: number; important?: boolean }
   | { type: 'photo'; count: number }
   | { type: 'file'; count: number }
   /** Vue unique : son genre seulement (le premier, s'il y en a plusieurs). */

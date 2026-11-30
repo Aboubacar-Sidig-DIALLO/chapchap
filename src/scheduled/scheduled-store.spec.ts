@@ -15,6 +15,7 @@ function entry(
     content: 'Bon anniversaire !',
     attachments: [],
     viewOnce: false,
+    important: false,
     scheduledAt: now + 60_000,
     createdAt: now,
     ...overrides,
@@ -88,6 +89,7 @@ describe('ScheduledStore (messages programmés, en mémoire)', () => {
       content: 'Bon anniversaire !',
       attachments: [],
       viewOnce: false,
+      important: false,
       scheduledAt: '2026-01-01T12:01:00.000Z',
       createdAt: '2026-01-01T12:00:00.000Z',
     });

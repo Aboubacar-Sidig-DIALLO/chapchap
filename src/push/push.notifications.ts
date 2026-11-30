@@ -15,7 +15,7 @@ import type { MessagePreview, PushNotification } from './push.types';
 
 /** Ce que contient un message (vocal, photos, fichiers ou texte), sans son contenu. */
 export function messagePreview(
-  message: Pick<ChatMessage, 'attachments' | 'viewOnce'>,
+  message: Pick<ChatMessage, 'attachments' | 'viewOnce' | 'important'>,
 ): MessagePreview {
   const { attachments, viewOnce } = message;
   if (viewOnce?.items[0]) {
@@ -23,8 +23,15 @@ export function messagePreview(
   }
   const voice = attachments.find((attachment) => attachment.voice);
   if (voice?.voice) {
-    return { type: 'voice', durationMs: voice.voice.durationMs };
+    return {
+      type: 'voice',
+      durationMs: voice.voice.durationMs,
+      ...(message.important && { important: true }),
+    };
   }
+
+  // Un message important s'annonce comme tel, plutôt que par ses pièces jointes.
+  if (message.important) return { type: 'text', important: true };
 
   const photos = attachments.filter((attachment) => attachment.image);
   if (photos.length > 0 && photos.length === attachments.length) {
@@ -54,7 +61,10 @@ function formatDuration(ms: number) {
 function describe(preview: MessagePreview) {
   switch (preview.type) {
     case 'voice':
-      return `🎙️ Message vocal · ${formatDuration(preview.durationMs)}`;
+      // Seul le texte change : un message important reste silencieux en heures calmes.
+      return preview.important
+        ? `❗ Vocal important · ${formatDuration(preview.durationMs)}`
+        : `🎙️ Message vocal · ${formatDuration(preview.durationMs)}`;
     case 'photo':
       return preview.count > 1 ? `📷 ${preview.count} photos` : '📷 Photo';
     case 'file':
@@ -62,7 +72,7 @@ function describe(preview: MessagePreview) {
     case 'view-once':
       return VIEW_ONCE_LABELS[preview.kind];
     case 'text':
-      return 'Nouveau message';
+      return preview.important ? '❗ Message important' : 'Nouveau message';
   }
 }
 

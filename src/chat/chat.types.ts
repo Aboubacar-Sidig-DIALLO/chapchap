@@ -78,6 +78,13 @@ export interface ChatMessage {
    * vide), seulement annoncées ; chaque destinataire les ouvre une fois.
    */
   viewOnce?: ViewOnce;
+  /**
+   * Marqué important par son auteur, à l'envoi (un texte ou un vocal) : il
+   * se distingue dans la conversation, et un vocal passe en tête de l'écoute
+   * enchaînée. Il ne traverse
+   * pas pour autant les heures calmes de ses destinataires.
+   */
+  important?: true;
 }
 
 /**
@@ -180,6 +187,8 @@ export interface SendMessagePayload {
   attachmentIds?: string[];
   /** Pièces jointes à vue unique (le message ne contient alors pas de texte). */
   viewOnce?: boolean;
+  /** Marqué important (vérifié par le serveur : un texte ou un vocal, jamais à vue unique). */
+  important?: boolean;
   /** Le message auquel on répond (vérifié par le serveur). */
   replyTo?: unknown;
 }
