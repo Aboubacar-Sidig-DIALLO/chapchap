@@ -8,10 +8,7 @@ import {
   directKey,
 } from '../social/conversation-access.service';
 import { DIRECT_RIGHTS } from '../social/group-rights';
-import {
-  broadcastMessageId,
-  VoiceBroadcastService,
-} from './voice-broadcast.service';
+import { broadcastMessageId, BroadcastService } from './broadcast.service';
 
 const alice = { id: 'alice', name: 'Alice' };
 const BROADCAST_ID = '6f1c2a5e-8a3b-4c1d-9e2f-0a1b2c3d4e5f';
@@ -68,7 +65,7 @@ function setup({ friends = ['bob', 'carol'] } = {}) {
       ),
   };
 
-  const service = new VoiceBroadcastService(
+  const service = new BroadcastService(
     chatService,
     { publish },
     attachments as unknown as AttachmentsService,
@@ -85,11 +82,11 @@ const input = (friendIds: string[]) => ({
   friendIds,
 });
 
-describe('VoiceBroadcastService (un vocal, plusieurs amis)', () => {
+describe('BroadcastService (un vocal, plusieurs amis)', () => {
   it('le dépose dans chaque conversation privée, chacun avec sa copie', async () => {
     const { service, publish, attachments, historyWith } = setup();
 
-    const result = await service.send(alice, input(['bob', 'carol']));
+    const result = await service.sendVoice(alice, input(['bob', 'carol']));
 
     expect(result).toEqual({ sentTo: ['bob', 'carol'], failed: [] });
     const [toBob] = historyWith('bob');
@@ -106,7 +103,7 @@ describe('VoiceBroadcastService (un vocal, plusieurs amis)', () => {
   it('signale ceux qui ne sont pas (ou plus) amis, et garde l’original', async () => {
     const { service, attachments, historyWith } = setup();
 
-    const result = await service.send(alice, input(['bob', 'dan']));
+    const result = await service.sendVoice(alice, input(['bob', 'dan']));
 
     expect(result).toEqual({
       sentTo: ['bob'],
@@ -119,8 +116,8 @@ describe('VoiceBroadcastService (un vocal, plusieurs amis)', () => {
   it('un renvoi ne le fait pas partir deux fois', async () => {
     const { service, publish, historyWith } = setup();
 
-    await service.send(alice, input(['bob']));
-    const again = await service.send(alice, input(['bob']));
+    await service.sendVoice(alice, input(['bob']));
+    const again = await service.sendVoice(alice, input(['bob']));
 
     expect(again).toEqual({ sentTo: ['bob'], failed: [] });
     expect(historyWith('bob')).toHaveLength(1);
@@ -137,5 +134,27 @@ describe('VoiceBroadcastService (un vocal, plusieurs amis)', () => {
     expect(broadcastMessageId(BROADCAST_ID, 'bob')).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
     );
+  });
+
+  it('dépose une annonce écrite dans chaque conversation, une seule fois', async () => {
+    const { service, publish, historyWith } = setup();
+    const text = {
+      id: BROADCAST_ID,
+      content: 'J’ai déménagé !',
+      friendIds: ['bob', 'carol', 'dan'],
+    };
+
+    const result = await service.sendText(alice, text);
+    await service.sendText(alice, text);
+
+    expect(result).toEqual({
+      sentTo: ['bob', 'carol'],
+      failed: [{ userId: 'dan', error: "Vous n'êtes plus amis" }],
+    });
+    expect(historyWith('bob')).toMatchObject([
+      { content: 'J’ai déménagé !', attachments: [] },
+    ]);
+    expect(historyWith('carol')[0].countdown.waitingFor).toEqual(['carol']);
+    expect(publish).toHaveBeenCalledTimes(2);
   });
 });

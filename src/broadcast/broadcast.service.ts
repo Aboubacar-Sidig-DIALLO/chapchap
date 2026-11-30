@@ -2,25 +2,43 @@ import { createHash } from 'node:crypto';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { Attachment } from '../attachments/attachment.types';
 import { AttachmentsService } from '../attachments/attachments.service';
-import { MessagePublisher } from '../chat/message-publisher';
 import { ChatService } from '../chat/chat.service';
 import type { ChatUser } from '../chat/chat.types';
 import { recipientsOf } from '../chat/message-audience';
+import { MessagePublisher } from '../chat/message-publisher';
 import {
   ConversationAccessService,
   rightsIn,
 } from '../social/conversation-access.service';
 import { restrictionError } from '../social/group-rights';
-import type { VoiceBroadcastInput } from './broadcast.schemas';
-import type { VoiceBroadcastResult } from './broadcast.types';
+import type { GroupAction } from '../social/social.types';
+import type {
+  TextBroadcastInput,
+  VoiceBroadcastInput,
+} from './broadcast.schemas';
+import type { BroadcastResult } from './broadcast.types';
 
 const NOT_FRIEND = "Vous n'êtes plus amis";
 const EXPIRED = 'Ce vocal a expiré : enregistrez-le à nouveau';
-const FAILED = "Le vocal n'a pas pu partir";
+const FAILED = "Le message n'a pas pu partir";
+
+/** Le contenu du message déposé chez un ami. */
+interface Payload {
+  content: string;
+  attachments: Attachment[];
+}
+
+/** Ce qu'une annonce dépose chez chaque ami. */
+interface Announcement {
+  /** Ce qu'il faut avoir le droit de faire pour l'envoyer. */
+  action: GroupAction;
+  /** Le contenu, propre à cet ami ; ou pourquoi il ne peut plus partir. */
+  payload: () => Promise<Payload | { error: string }>;
+}
 
 /**
- * L'id du message chez un ami : toujours le même pour un même envoi (un
- * renvoi ne le fait pas partir deux fois), au format d'un UUID comme tout
+ * L'id du message chez un ami : toujours le même pour une même annonce (un
+ * renvoi ne la fait pas partir deux fois), au format d'un UUID comme tout
  * message, et sans rien laisser deviner des autres destinataires.
  */
 export function broadcastMessageId(broadcastId: string, friendId: string) {
@@ -37,14 +55,15 @@ export function broadcastMessageId(broadcastId: string, friendId: string) {
 }
 
 /**
- * Un vocal, plusieurs amis, sans groupe : chacun le reçoit dans sa
- * conversation privée, comme un vocal ordinaire, et y répond en privé.
- * Chacun a sa propre copie du fichier (sa propre adresse, sa propre durée
- * de vie) : rien ne trahit qui d'autre l'a reçu.
+ * Une annonce, plusieurs amis, sans groupe : un vocal (de préférence) ou un
+ * message écrit, que chacun reçoit dans sa conversation privée, comme un
+ * message ordinaire, et auquel il répond en privé. Rien ne trahit qui
+ * d'autre l'a reçu : un vocal est copié pour chacun (sa propre adresse, sa
+ * propre durée de vie).
  */
 @Injectable()
-export class VoiceBroadcastService {
-  private readonly logger = new Logger(VoiceBroadcastService.name);
+export class BroadcastService {
+  private readonly logger = new Logger(BroadcastService.name);
 
   constructor(
     private readonly chatService: ChatService,
@@ -53,10 +72,10 @@ export class VoiceBroadcastService {
     private readonly conversationAccess: ConversationAccessService,
   ) {}
 
-  async send(
+  async sendVoice(
     author: ChatUser,
     { id, attachmentId, friendIds }: VoiceBroadcastInput,
-  ): Promise<VoiceBroadcastResult> {
+  ): Promise<BroadcastResult> {
     // Absent : déjà parti (renvoi), ou expiré ; chaque ami le dira.
     const voice = this.attachmentsService.findPublic(attachmentId)?.attachment;
     if (voice && !voice.voice) {
@@ -65,35 +84,63 @@ export class VoiceBroadcastService {
       );
     }
 
-    const outcomes = await Promise.all(
-      friendIds.map(async (userId) => ({
-        userId,
-        error: await this.sendTo(author, userId, voice, id),
-      })),
-    );
-    const failed = outcomes.flatMap(({ userId, error }) =>
-      error ? [{ userId, error }] : [],
-    );
+    const result = await this.deliver(author, id, friendIds, {
+      action: 'voice',
+      payload: async () =>
+        voice
+          ? {
+              content: '',
+              attachments: [await this.attachmentsService.duplicate(voice)],
+            }
+          : { error: EXPIRED },
+    });
 
     // L'original n'a servi qu'aux copies. En cas d'échec, il reste le temps
     // d'un nouvel essai (et disparaît de lui-même sinon).
-    if (voice && failed.length === 0) {
+    if (voice && result.failed.length === 0) {
       void this.attachmentsService.discard([voice]);
     }
+    return result;
+  }
+
+  sendText(
+    author: ChatUser,
+    { id, content, friendIds }: TextBroadcastInput,
+  ): Promise<BroadcastResult> {
+    return this.deliver(author, id, friendIds, {
+      action: 'write',
+      payload: () => Promise.resolve({ content, attachments: [] }),
+    });
+  }
+
+  private async deliver(
+    author: ChatUser,
+    broadcastId: string,
+    friendIds: string[],
+    announcement: Announcement,
+  ): Promise<BroadcastResult> {
+    const outcomes = await Promise.all(
+      friendIds.map(async (userId) => ({
+        userId,
+        error: await this.sendTo(author, userId, broadcastId, announcement),
+      })),
+    );
     return {
       sentTo: outcomes
         .filter(({ error }) => !error)
         .map(({ userId }) => userId),
-      failed,
+      failed: outcomes.flatMap(({ userId, error }) =>
+        error ? [{ userId, error }] : [],
+      ),
     };
   }
 
-  /** Fait partir le vocal chez un ami ; renvoie ce qui l'en a empêché, ou `null`. */
+  /** Fait partir l'annonce chez un ami ; renvoie ce qui l'en a empêché, ou `null`. */
   private async sendTo(
     author: ChatUser,
     friendId: string,
-    voice: Attachment | undefined,
     broadcastId: string,
+    { action, payload }: Announcement,
   ): Promise<string | null> {
     try {
       // L'amitié est relue en base, à l'instant de l'envoi.
@@ -106,30 +153,29 @@ export class VoiceBroadcastService {
 
       const store = this.chatService.conversation(conversation.key);
       const messageId = broadcastMessageId(broadcastId, friendId);
-      // Renvoi après une réponse perdue : il est déjà parti.
+      // Renvoi après une réponse perdue : elle est déjà partie.
       const existing = store.find(messageId);
       if (existing) return existing.author.id === author.id ? null : FAILED;
 
-      if (!voice) return EXPIRED;
-      const restricted = restrictionError(rights, ['voice']);
+      const restricted = restrictionError(rights, [action]);
       if (restricted) return restricted;
+      const body = await payload();
+      if ('error' in body) return body.error;
 
-      const copy = await this.attachmentsService.duplicate(voice);
       const { message } = store.addMessage(
         {
           id: messageId,
           author,
-          content: '',
-          attachments: [copy],
+          ...body,
           createdAt: new Date().toISOString(),
         },
         { recipientIds: recipientsOf(conversation, author.id) },
       );
-      this.attachmentsService.expireAt([copy], message.expiresAt);
+      this.attachmentsService.expireAt(body.attachments, message.expiresAt);
       this.messages.publish(conversation, message);
       return null;
     } catch (error) {
-      this.logger.error(`Vocal à plusieurs : échec vers ${friendId}`, error);
+      this.logger.error(`Annonce : échec vers ${friendId}`, error);
       return FAILED;
     }
   }
