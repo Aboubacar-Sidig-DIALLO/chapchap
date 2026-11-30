@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { AttachmentsService } from '../attachments/attachments.service';
-import { MESSAGE_TTL_MS } from '../chat/chat.constants';
 import { ChatService } from '../chat/chat.service';
 import type { ChatMessage } from '../chat/chat.types';
 import { recipientsOf } from '../chat/message-audience';
@@ -76,12 +75,12 @@ export class ScheduledDeliveryService {
         createdAt: new Date().toISOString(),
         ...(replyTo && { replyTo }),
       },
-      viewOnce ? { viewOnceFor: recipientsOf(conversation, author.id) } : {},
+      { recipientIds: recipientsOf(conversation, author.id), viewOnce },
     );
     if (!isNew) return { ok: false, error: 'Ce message a déjà été envoyé' };
 
     // Gardés jusque-là pour l'attente : les fichiers vivent désormais autant que le message.
-    this.attachmentsService.expireSoon(attachments, MESSAGE_TTL_MS);
+    this.attachmentsService.expireAt(attachments, message.expiresAt);
     return { ok: true, message, conversation };
   }
 }

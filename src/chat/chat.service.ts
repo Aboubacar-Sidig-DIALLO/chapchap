@@ -14,7 +14,7 @@ interface Connection {
 
 /**
  * Toutes les conversations en cours, en mémoire uniquement : un redémarrage
- * les efface, et chaque message disparaît une heure après son envoi.
+ * les efface, et chaque message disparaît une heure après avoir été vu.
  */
 @Injectable()
 export class ChatService implements OnModuleInit, OnModuleDestroy {
@@ -44,6 +44,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       this.stores.set(key, store);
     }
     return store;
+  }
+
+  /** La conversation `key` si elle a déjà des messages en mémoire, sans la créer. */
+  find(key: string): ConversationStore | undefined {
+    return this.stores.get(key);
   }
 
   /** Efface tous les messages d'une conversation (ex. amitié rompue). */

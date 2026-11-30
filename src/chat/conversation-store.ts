@@ -1,4 +1,8 @@
-import { MESSAGE_TTL_MS, type ReactionEmoji } from './chat.constants';
+import {
+  MESSAGE_TTL_MS,
+  type ReactionEmoji,
+  UNSEEN_MESSAGE_TTL_MS,
+} from './chat.constants';
 import type { Attachment } from '../attachments/attachment.types';
 import type {
   ChatMessage,
@@ -23,6 +27,7 @@ export type NewMessage = Omit<
   ChatMessage,
   | 'seq'
   | 'expiresAt'
+  | 'countdown'
   | 'listenedBy'
   | 'listenProgress'
   | 'reactions'
@@ -37,6 +42,26 @@ interface ViewOnceSecret {
   recipientIds: ReadonlySet<string>;
 }
 
+/**
+ * Un compte à rebours a changé : le message à rediffuser, et ses fichiers
+ * (vue unique comprise) à caler sur sa nouvelle échéance.
+ */
+export interface CountdownChange {
+  message: ChatMessage;
+  attachments: Attachment[];
+}
+
+/** Options d'un nouveau message. */
+interface NewMessageOptions {
+  /** Ceux qui doivent le voir (les membres à l'envoi) ; son auteur en est écarté. */
+  recipientIds: readonly string[];
+  /**
+   * Vue unique : chaque destinataire l'ouvrira une fois. Ses pièces jointes
+   * restent alors ici, seule leur annonce est diffusée.
+   */
+  viewOnce?: boolean;
+}
+
 /** Résultat de l'ouverture d'un message à vue unique. */
 export type ViewOnceOpening =
   | {
@@ -48,8 +73,9 @@ export type ViewOnceOpening =
   | { ok: false; error: string };
 
 /**
- * Messages d'une conversation, en mémoire uniquement et pour une heure au
- * plus : rien n'est jamais écrit en base ni sur disque.
+ * Messages d'une conversation, en mémoire uniquement : rien n'est jamais
+ * écrit en base ni sur disque. Chaque message attend ses destinataires, puis
+ * disparaît, pour chacun, une heure après qu'il l'a vu.
  */
 export class ConversationStore {
   private messages: ChatMessage[] = [];
@@ -60,6 +86,14 @@ export class ConversationStore {
 
   getHistory(): ChatMessage[] {
     return [...this.messages];
+  }
+
+  /** L'historique tel que le voit `viewerId` : sans les messages dont son heure est passée. */
+  historyFor(viewerId: string, now = Date.now()): ChatMessage[] {
+    return this.messages.filter((message) => {
+      const endsAt = message.countdown.endsAt[viewerId];
+      return endsAt === undefined || Date.parse(endsAt) > now;
+    });
   }
 
   isEmpty(): boolean {
@@ -81,24 +115,28 @@ export class ConversationStore {
   }
 
   /**
-   * Ajoute un message et lui attribue son numéro d'ordre et sa date
-   * d'expiration. Idempotent : un message déjà reçu (même id, ex. renvoi après
-   * un timeout) est retourné tel quel avec `isNew: false`.
-   *
-   * `viewOnceFor` : message à vue unique, que ces destinataires ouvriront
-   * une fois chacun. Ses pièces jointes restent alors ici, seule leur
-   * annonce est diffusée.
+   * Ajoute un message et lui attribue son numéro d'ordre et son compte à
+   * rebours, qui attend ses destinataires. Idempotent : un message déjà reçu
+   * (même id, ex. renvoi après un timeout) est retourné tel quel avec
+   * `isNew: false`.
    */
   addMessage(
     input: NewMessage,
-    { viewOnceFor }: { viewOnceFor?: readonly string[] } = {},
+    { recipientIds, viewOnce = false }: NewMessageOptions,
   ): { message: ChatMessage; isNew: boolean } {
     const existing = this.find(input.id);
     if (existing) return { message: existing, isNew: false };
 
+    const waitingFor = [...new Set(recipientIds)].filter(
+      (id) => id !== input.author.id,
+    );
+    // Personne à attendre (seul dans le groupe) : son heure part tout de suite.
+    const lifetimeMs =
+      waitingFor.length > 0 ? UNSEEN_MESSAGE_TTL_MS : MESSAGE_TTL_MS;
+
     const message: ChatMessage = {
       ...input,
-      ...(viewOnceFor && {
+      ...(viewOnce && {
         attachments: [],
         viewOnce: {
           items: input.attachments.map(toViewOnceItem),
@@ -107,17 +145,18 @@ export class ConversationStore {
       }),
       seq: ++this.lastSeq,
       expiresAt: new Date(
-        Date.parse(input.createdAt) + MESSAGE_TTL_MS,
+        Date.parse(input.createdAt) + lifetimeMs,
       ).toISOString(),
+      countdown: { waitingFor, endsAt: {} },
       listenedBy: [],
       listenProgress: [],
       reactions: [],
     };
     this.messages.push(message);
-    if (viewOnceFor) {
+    if (viewOnce) {
       this.viewOnceSecrets.set(message.id, {
         attachments: input.attachments,
-        recipientIds: new Set(viewOnceFor),
+        recipientIds: new Set(waitingFor),
       });
     }
     if (this.messages.length > HISTORY_LIMIT) {
@@ -126,6 +165,66 @@ export class ConversationStore {
     }
 
     return { message, isNew: true };
+  }
+
+  /**
+   * `user` a vu à l'écran tous les messages jusqu'à `upToSeq` : pour ceux qui
+   * l'attendaient, son heure commence maintenant. Sans effet sur ceux qu'il a
+   * déjà vus (l'heure ne repart jamais de zéro) ni sur les siens.
+   */
+  markSeen(userId: string, upToSeq: number, now = Date.now()) {
+    const endsAt = new Date(now + MESSAGE_TTL_MS).toISOString();
+    const changes: CountdownChange[] = [];
+
+    for (const message of this.messages) {
+      if (message.seq > upToSeq) break;
+      const { waitingFor, endsAt: ends } = message.countdown;
+      if (!waitingFor.includes(userId)) continue;
+
+      message.countdown = {
+        waitingFor: waitingFor.filter((id) => id !== userId),
+        endsAt: { ...ends, [userId]: endsAt },
+      };
+      changes.push(this.settleExpiry(message, now));
+    }
+    return changes;
+  }
+
+  /**
+   * Les membres ont changé : on n'attend plus ceux qui sont partis, qui ne
+   * verront jamais ces messages.
+   */
+  retainRecipients(memberIds: readonly string[], now = Date.now()) {
+    const members = new Set(memberIds);
+    const changes: CountdownChange[] = [];
+
+    for (const message of this.messages) {
+      const { waitingFor } = message.countdown;
+      const kept = waitingFor.filter((id) => members.has(id));
+      if (kept.length === waitingFor.length) continue;
+
+      message.countdown = { ...message.countdown, waitingFor: kept };
+      changes.push(this.settleExpiry(message, now));
+    }
+    return changes;
+  }
+
+  /**
+   * Recale la fin de vie du message sur les heures de ses destinataires : la
+   * dernière à finir, une fois que tous l'ont vu. Tant que l'un d'eux
+   * l'attend, la limite de garde tient (sans jamais écourter l'heure d'un autre).
+   */
+  private settleExpiry(message: ChatMessage, now: number): CountdownChange {
+    const { waitingFor, endsAt } = message.countdown;
+    const ends = Object.values(endsAt).map((date) => Date.parse(date));
+    const lastEnd = ends.length > 0 ? Math.max(...ends) : now + MESSAGE_TTL_MS;
+    const expiresAt =
+      waitingFor.length > 0
+        ? Math.max(Date.parse(message.expiresAt), lastEnd)
+        : lastEnd;
+
+    message.expiresAt = new Date(expiresAt).toISOString();
+    return { message, attachments: this.attachmentsOf(message) };
   }
 
   /**

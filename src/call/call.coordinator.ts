@@ -8,6 +8,8 @@ import { Subject, type Subscription } from 'rxjs';
 import { isReactionEmoji } from '../chat/chat.constants';
 import { ChatService } from '../chat/chat.service';
 import type { ChatUser } from '../chat/chat.types';
+import { recipientsOf } from '../chat/message-audience';
+import type { Conversation } from '../social/conversation-access.service';
 import { OngoingCallsService } from '../social/ongoing-calls.service';
 import { CallTransport } from './call-transport';
 import {
@@ -173,7 +175,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     const summary = room.endIfEmpty();
     this.callService.release(room.key);
     if (summary) {
-      this.postSummary(room.key, summary);
+      this.postSummary(room.conversation, summary);
       this.ended$.next(room.key);
     }
   }
@@ -198,21 +200,25 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Dépose la trace de l'appel dans la conversation, au nom de celui qui l'a
-   * lancé (toujours un membre). Éphémère comme tout message : elle disparaît
-   * au bout d'une heure.
+   * lancé (toujours un membre). Éphémère comme tout message : un appel
+   * manqué attend les absents, puis disparaît une heure après avoir été vu.
    */
-  private postSummary(conversationKey: string, summary: CallSummary) {
+  private postSummary(conversation: Conversation, summary: CallSummary) {
+    const author = summary.participants[0];
     const { message } = this.chatService
-      .conversation(conversationKey)
-      .addMessage({
-        id: randomUUID(),
-        author: summary.participants[0],
-        content: '',
-        attachments: [],
-        createdAt: summary.endedAt,
-        call: summary,
-      });
-    this.transport.newMessage(conversationKey, message);
+      .conversation(conversation.key)
+      .addMessage(
+        {
+          id: randomUUID(),
+          author,
+          content: '',
+          attachments: [],
+          createdAt: summary.endedAt,
+          call: summary,
+        },
+        { recipientIds: recipientsOf(conversation, author.id) },
+      );
+    this.transport.newMessage(conversation.key, message);
   }
 
   /**

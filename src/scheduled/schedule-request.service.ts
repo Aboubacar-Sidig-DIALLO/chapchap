@@ -98,7 +98,7 @@ export class ScheduleRequestService {
     viewOnce,
   }: ScheduledMessage) {
     const until = new Date(scheduledAt + MESSAGE_TTL_MS).toISOString();
-    this.attachmentsService.keepUntil(attachments, until);
+    this.attachmentsService.expireAt(attachments, until);
     if (viewOnce) this.attachmentsService.seal(attachments);
   }
 }

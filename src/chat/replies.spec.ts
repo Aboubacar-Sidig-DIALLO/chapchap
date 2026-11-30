@@ -15,20 +15,21 @@ const voice = {
 
 function setup() {
   const store = new ConversationStore();
-  store.addMessage({
-    id: 'text',
-    author: alice,
-    content: 'Salut',
-    attachments: [],
-    createdAt,
-  });
-  store.addMessage({
-    id: 'voice',
-    author: alice,
-    content: '',
-    attachments: [voice],
-    createdAt,
-  });
+  const toBob = { recipientIds: ['bob'] };
+  store.addMessage(
+    { id: 'text', author: alice, content: 'Salut', attachments: [], createdAt },
+    toBob,
+  );
+  store.addMessage(
+    {
+      id: 'voice',
+      author: alice,
+      content: '',
+      attachments: [voice],
+      createdAt,
+    },
+    toBob,
+  );
   const find = (id: string) => store.find(id);
   return { store, find };
 }
@@ -85,7 +86,7 @@ describe('Réponses et moments d’un vocal', () => {
           attachments: [voice],
           createdAt,
         },
-        { viewOnceFor: ['bob'] },
+        { recipientIds: ['bob'], viewOnce: true },
       );
       const find = (id: string) => store.find(id);
       expect(parseReplyTo({ messageId: 'once' }, find).ok).toBe(true);
@@ -124,13 +125,16 @@ describe('Réponses et moments d’un vocal', () => {
 
     it('le vocal retiré, les réactions à ses moments valent pour tout le message', () => {
       const store = new ConversationStore();
-      store.addMessage({
-        id: 'm',
-        author: alice,
-        content: 'Écoute ça',
-        attachments: [voice],
-        createdAt,
-      });
+      store.addMessage(
+        {
+          id: 'm',
+          author: alice,
+          content: 'Écoute ça',
+          attachments: [voice],
+          createdAt,
+        },
+        { recipientIds: ['bob'] },
+      );
       store.setReaction('m', alice, '🔥', 5_000);
       const result = store.removeAttachment('m', 'v1', alice);
       expect(result.ok && result.message?.reactions).toEqual([

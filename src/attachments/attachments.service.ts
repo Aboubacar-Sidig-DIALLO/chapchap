@@ -142,7 +142,7 @@ const STORED_FILE_NAME =
 /**
  * Registre des pièces jointes, éphémère comme les messages : les métadonnées
  * sont en mémoire, les fichiers sur disque le temps de leur durée de vie
- * (une heure après l'envoi du message), puis supprimés.
+ * (celle du message qui les contient), puis supprimés.
  */
 @Injectable()
 export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
@@ -222,12 +222,16 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
     return attachments;
   }
 
-  /** Aligne la durée de vie des fichiers sur celle du message qui les contient. */
-  keepUntil(attachments: Attachment[], expiresAt: string) {
+  /**
+   * Aligne la durée de vie des fichiers sur celle du message qui les contient,
+   * qu'elle s'allonge (il attend ses destinataires) ou se raccourcisse (tous
+   * l'ont vu) : un fichier ne survit jamais à son message.
+   */
+  expireAt(attachments: Attachment[], expiresAt: string) {
     const until = Date.parse(expiresAt);
     for (const { id } of attachments) {
       const stored = this.attachments.get(id);
-      if (stored) stored.expiresAt = Math.max(stored.expiresAt, until);
+      if (stored) stored.expiresAt = until;
     }
   }
 

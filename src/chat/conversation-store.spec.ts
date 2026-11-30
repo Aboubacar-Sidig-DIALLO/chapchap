@@ -1,19 +1,18 @@
-import { MESSAGE_TTL_MS } from './chat.constants';
+import { MESSAGE_TTL_MS, UNSEEN_MESSAGE_TTL_MS } from './chat.constants';
 import { ChatService } from './chat.service';
 import { ConversationStore } from './conversation-store';
 
 const alice = { id: 'alice', name: 'Alice' };
 const createdAt = '2026-01-01T12:00:00.000Z';
 const sentAt = Date.parse(createdAt);
+const HOUR_MS = 60 * 60 * 1000;
 
-function send(store: ConversationStore, id: string) {
-  return store.addMessage({
-    id,
-    author: alice,
-    content: 'Bonjour',
-    attachments: [],
-    createdAt,
-  }).message;
+/** Alice écrit à `recipientIds` (Bob, par défaut). */
+function send(store: ConversationStore, id: string, recipientIds = ['bob']) {
+  return store.addMessage(
+    { id, author: alice, content: 'Bonjour', attachments: [], createdAt },
+    { recipientIds },
+  ).message;
 }
 
 describe('ConversationStore (messages éphémères)', () => {
@@ -28,13 +27,16 @@ describe('ConversationStore (messages éphémères)', () => {
     };
 
     function sendWithPhoto(store: ConversationStore) {
-      return store.addMessage({
-        id: 'm1',
-        author: alice,
-        content: 'Regarde',
-        attachments: [photo],
-        createdAt,
-      }).message;
+      return store.addMessage(
+        {
+          id: 'm1',
+          author: alice,
+          content: 'Regarde',
+          attachments: [photo],
+          createdAt,
+        },
+        { recipientIds: [bob.id] },
+      ).message;
     }
 
     it('corrige le texte et le marque comme modifié', () => {
@@ -110,14 +112,9 @@ describe('ConversationStore (messages éphémères)', () => {
     expect(store.deleteMessage('inconnu', moderator)).toBeNull();
   });
 
-  it('fixe la fin de vie d’un message une heure après son envoi', () => {
-    const message = send(new ConversationStore(), 'm1');
-    expect(Date.parse(message.expiresAt) - sentAt).toBe(MESSAGE_TTL_MS);
-  });
-
   it('garde un message jusqu’à son expiration, puis l’efface', () => {
     const store = new ConversationStore();
-    send(store, 'm1');
+    send(store, 'm1', []);
 
     expect(store.pruneExpired(sentAt + MESSAGE_TTL_MS - 1)).toBe(false);
     expect(store.getHistory()).toHaveLength(1);
@@ -127,11 +124,94 @@ describe('ConversationStore (messages éphémères)', () => {
   });
 });
 
+describe('ConversationStore (compte à rebours au retour du destinataire)', () => {
+  const bob = { id: 'bob', name: 'Bob' };
+  const carol = { id: 'carol', name: 'Carol' };
+
+  it('attend son destinataire, au plus jusqu’à la limite de garde', () => {
+    const store = new ConversationStore();
+    const message = send(store, 'm1');
+
+    expect(message.countdown).toEqual({ waitingFor: ['bob'], endsAt: {} });
+    expect(Date.parse(message.expiresAt)).toBe(sentAt + UNSEEN_MESSAGE_TTL_MS);
+    // Bob est absent des heures : le message l'attend.
+    expect(store.pruneExpired(sentAt + 5 * HOUR_MS)).toBe(false);
+  });
+
+  it('démarre l’heure quand il le voit, sans jamais la relancer', () => {
+    const store = new ConversationStore();
+    const message = send(store, 'm1');
+    const seenAt = sentAt + 3 * HOUR_MS;
+
+    const changes = store.markSeen(bob.id, message.seq, seenAt);
+    expect(changes.map((change) => change.message.id)).toEqual(['m1']);
+    expect(message.countdown).toEqual({
+      waitingFor: [],
+      endsAt: { bob: new Date(seenAt + MESSAGE_TTL_MS).toISOString() },
+    });
+    expect(Date.parse(message.expiresAt)).toBe(seenAt + MESSAGE_TTL_MS);
+
+    // Revu plus tard : son heure ne repart pas de zéro.
+    expect(store.markSeen(bob.id, message.seq, seenAt + HOUR_MS / 2)).toEqual(
+      [],
+    );
+    expect(store.pruneExpired(seenAt + MESSAGE_TTL_MS)).toBe(true);
+  });
+
+  it('ignore l’auteur et les messages pas encore affichés', () => {
+    const store = new ConversationStore();
+    const first = send(store, 'm1');
+    send(store, 'm2');
+
+    expect(store.markSeen(alice.id, 99, sentAt)).toEqual([]);
+    expect(
+      store.markSeen(bob.id, first.seq, sentAt).map((c) => c.message.id),
+    ).toEqual(['m1']);
+    expect(store.find('m2')?.countdown.waitingFor).toEqual(['bob']);
+  });
+
+  it('en groupe, chacun a son heure ; le message vit jusqu’à la dernière', () => {
+    const store = new ConversationStore();
+    const message = send(store, 'm1', [bob.id, carol.id]);
+
+    store.markSeen(bob.id, message.seq, sentAt + HOUR_MS);
+    // Carol ne l'a pas vu : la limite de garde tient toujours.
+    expect(Date.parse(message.expiresAt)).toBe(sentAt + UNSEEN_MESSAGE_TTL_MS);
+
+    store.markSeen(carol.id, message.seq, sentAt + 2 * HOUR_MS);
+    expect(Date.parse(message.expiresAt)).toBe(sentAt + 3 * HOUR_MS);
+
+    // L'heure de Bob est passée : il ne le revoit plus, Carol si.
+    const later = sentAt + 2 * HOUR_MS + 1;
+    expect(store.historyFor(bob.id, later)).toHaveLength(0);
+    expect(store.historyFor(carol.id, later)).toHaveLength(1);
+    expect(store.historyFor(alice.id, later)).toHaveLength(1);
+  });
+
+  it('n’attend plus un membre parti du groupe', () => {
+    const store = new ConversationStore();
+    const message = send(store, 'm1', [bob.id, carol.id]);
+    store.markSeen(bob.id, message.seq, sentAt);
+
+    const changes = store.retainRecipients([alice.id, bob.id], sentAt);
+    expect(changes).toHaveLength(1);
+    expect(message.countdown.waitingFor).toEqual([]);
+    expect(Date.parse(message.expiresAt)).toBe(sentAt + MESSAGE_TTL_MS);
+    expect(store.retainRecipients([alice.id, bob.id], sentAt)).toEqual([]);
+  });
+
+  it('seul dans le groupe, son heure part dès l’envoi', () => {
+    const message = send(new ConversationStore(), 'm1', [alice.id]);
+    expect(message.countdown.waitingFor).toEqual([]);
+    expect(Date.parse(message.expiresAt)).toBe(sentAt + MESSAGE_TTL_MS);
+  });
+});
+
 describe('ChatService (ménage des conversations)', () => {
   it('oublie une conversation vide où plus personne n’est connecté', () => {
     const service = new ChatService();
     const store = service.conversation('direct:a:b');
-    send(store, 'm1');
+    send(store, 'm1', []);
 
     service.removeExpired(sentAt + MESSAGE_TTL_MS);
 
@@ -174,7 +254,7 @@ describe('ConversationStore (vue unique)', () => {
   function sendOnce(store: ConversationStore, recipients = [bob.id]) {
     return store.addMessage(
       { id: 'm1', author: alice, content: '', attachments: [voice], createdAt },
-      { viewOnceFor: recipients },
+      { recipientIds: recipients, viewOnce: true },
     ).message;
   }
 
@@ -247,7 +327,7 @@ describe('ConversationStore (vue unique)', () => {
     const store = new ConversationStore();
     sendOnce(store);
 
-    store.pruneExpired(sentAt + MESSAGE_TTL_MS);
+    store.pruneExpired(sentAt + UNSEEN_MESSAGE_TTL_MS);
 
     expect(store.openViewOnce('m1', bob).ok).toBe(false);
   });

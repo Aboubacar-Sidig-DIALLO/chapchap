@@ -1,3 +1,5 @@
+import { UNSEEN_MESSAGE_TTL_MS } from '../chat/chat.constants';
+
 /**
  * Clés VAPID : elles prouvent aux services push des navigateurs que les
  * notifications viennent bien de ce serveur. À générer une fois pour toutes
@@ -37,7 +39,7 @@ export const FRONT_ROUTES = {
 
 /** Durée de vie d'une sonnerie : au-delà, inutile d'annoncer l'appel. */
 export const CALL_PUSH_TTL_S = 30;
-/** Un message disparaît au bout d'une heure : sa notification aussi. */
-export const MESSAGE_PUSH_TTL_S = 60 * 60;
+/** Un message attend son destinataire (jusqu'à sa limite de garde) : sa notification aussi. */
+export const MESSAGE_PUSH_TTL_S = UNSEEN_MESSAGE_TTL_MS / 1000;
 /** Demande d'ami, ajout à un groupe. */
 export const SOCIAL_PUSH_TTL_S = 24 * 60 * 60;

@@ -38,7 +38,7 @@ import { SocialGateway } from '../social/social.gateway';
 import { userRoom } from '../social/social.utils';
 import { isReactionEmoji } from './chat.constants';
 import { ChatService } from './chat.service';
-import type { ConversationStore } from './conversation-store';
+import type { ConversationStore, CountdownChange } from './conversation-store';
 import {
   notifyNewMessage,
   recipientsOf,
@@ -168,7 +168,7 @@ export class ChatGateway
 
     const store = this.chatService.conversation(conversation.key);
     client.emit('conversation:ready', conversationInfo(conversation, user.id));
-    client.emit('chat:history', store.getHistory());
+    client.emit('chat:history', store.historyFor(user.id));
     client.emit('receipts:update', store.getReceipts());
     this.broadcastOnlineUsers(conversation.key);
     if (conversation.friendId) {
@@ -235,11 +235,11 @@ export class ChatGateway
         createdAt: new Date().toISOString(),
         ...(reply.replyTo && { replyTo: reply.replyTo }),
       },
-      viewOnce ? { viewOnceFor: recipientsOf(conversation, user.id) } : {},
+      { recipientIds: recipientsOf(conversation, user.id), viewOnce },
     );
 
     if (isNew) {
-      this.attachmentsService.keepUntil(attachments, message.expiresAt);
+      this.attachmentsService.expireAt(attachments, message.expiresAt);
       if (viewOnce) this.attachmentsService.seal(attachments);
       client.to(conversation.key).emit('message:new', message);
       notifyNewMessage(this.socialGateway, conversation, message);
@@ -548,13 +548,23 @@ export class ChatGateway
     if (isSeq(seq)) this.updateReceipt(client, { deliveredSeq: seq });
   }
 
-  /** L'utilisateur a vu à l'écran tous les messages jusqu'à `seq` inclus. */
+  /**
+   * L'utilisateur a vu à l'écran tous les messages jusqu'à `seq` inclus : le
+   * compte à rebours de ceux qui l'attendaient démarre, pour lui.
+   */
   @SubscribeMessage('messages:read')
   handleRead(
     @ConnectedSocket() client: ChatSocket,
     @MessageBody() seq: unknown,
   ) {
-    if (isSeq(seq)) this.updateReceipt(client, { readSeq: seq });
+    if (!isSeq(seq)) return;
+    this.updateReceipt(client, { readSeq: seq });
+
+    const { user, conversation } = client.data;
+    this.applyCountdowns(
+      conversation.key,
+      this.store(client).markSeen(user.id, seq),
+    );
   }
 
   /**
@@ -613,6 +623,26 @@ export class ChatGateway
   }
 
   /**
+   * Des comptes à rebours ont changé : les fichiers suivent la nouvelle fin
+   * de vie de leur message, et toute la conversation en est informée.
+   */
+  private applyCountdowns(conversationKey: string, changes: CountdownChange[]) {
+    if (changes.length === 0) return;
+
+    for (const { message, attachments } of changes) {
+      this.attachmentsService.expireAt(attachments, message.expiresAt);
+    }
+    this.server.to(conversationKey).emit(
+      'messages:countdown',
+      changes.map(({ message }) => ({
+        messageId: message.id,
+        expiresAt: message.expiresAt,
+        countdown: message.countdown,
+      })),
+    );
+  }
+
+  /**
    * Un message retiré par son auteur ou supprimé par un modérateur n'est plus
    * à lire : les pastilles de l'accueil des destinataires le décomptent.
    */
@@ -654,15 +684,20 @@ export class ChatGateway
   /**
    * Le groupe a changé : ses connexions ouvertes reprennent son nom, sa
    * photo, ses membres (à qui sont signalés les nouveaux messages) et les
-   * droits de chacun, que son interface applique aussitôt.
+   * droits de chacun, que son interface applique aussitôt. Ses messages
+   * n'attendent plus ceux qui sont partis.
    */
   private async refreshGroupConversation(groupId: string) {
     const key = groupKey(groupId);
     const sockets = await this.server.in(key).fetchSockets();
-    if (sockets.length === 0) return;
+    const store = this.chatService.find(key);
+    if (sockets.length === 0 && !store) return;
 
     const conversation = await this.conversationAccess.group(groupId);
     if (!conversation) return;
+    if (store) {
+      this.applyCountdowns(key, store.retainRecipients(conversation.memberIds));
+    }
     for (const socket of sockets) {
       socket.data.conversation = conversation;
       socket.emit(
