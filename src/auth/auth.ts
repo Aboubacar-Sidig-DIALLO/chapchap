@@ -39,6 +39,19 @@ function normalizeName(name: unknown): string {
   return normalized;
 }
 
+/** Champs du compte qui ne regardent que lui : leurs amis n'en savent rien. */
+const PREFERENCE_FIELDS = new Set(['reviewBeforeSend']);
+
+/**
+ * La mise à jour ne touche que des préférences. Dans le doute (corps absent
+ * ou inattendu), non : mieux vaut prévenir les amis une fois de trop.
+ */
+function isPreferencesOnly(body: unknown) {
+  if (typeof body !== 'object' || body === null) return false;
+  const keys = Object.keys(body);
+  return keys.length > 0 && keys.every((key) => PREFERENCE_FIELDS.has(key));
+}
+
 /**
  * Authentification par simple adresse email, sans mot de passe :
  * - inscription : nom (ou pseudo) + email → compte créé, session ouverte ;
@@ -84,6 +97,19 @@ export const auth = betterAuth({
     cookieCache: { enabled: false },
   },
 
+  user: {
+    // Préférences de l'utilisateur : renvoyées avec sa session (aucune requête
+    // en plus), modifiables par lui seul (`updateUser`), jamais montrées à ses amis.
+    additionalFields: {
+      reviewBeforeSend: {
+        type: 'boolean',
+        required: false,
+        defaultValue: false,
+        input: true,
+      },
+    },
+  },
+
   databaseHooks: {
     user: {
       create: {
@@ -99,9 +125,12 @@ export const auth = betterAuth({
               ? { data: user }
               : { data: { ...user, name: normalizeName(user.name) } },
           ),
-        // Nom ou adresse modifiés : les listes de ses amis se mettent à jour en direct.
-        after: (user) => {
-          accountEvents.updated$.next({ userId: user.id });
+        // Nom ou adresse modifiés : les listes de ses amis se mettent à jour en
+        // direct. Une simple préférence ne les concerne pas.
+        after: (user, context) => {
+          if (!isPreferencesOnly(context?.body)) {
+            accountEvents.updated$.next({ userId: user.id });
+          }
           return Promise.resolve();
         },
       },

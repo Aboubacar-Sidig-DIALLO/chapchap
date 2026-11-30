@@ -15,24 +15,26 @@ datasource db {
 
 /// Un compte : un nom (ou pseudo) et une adresse email unique.
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  image         String?
+  id               String    @id
+  name             String
+  email            String    @unique
+  emailVerified    Boolean   @default(false)
+  image            String?
   /// Dernière fois que l'utilisateur a quitté l'application (« hors ligne depuis… »), visible de ses amis.
-  lastSeenAt    DateTime?
+  lastSeenAt       DateTime?
   /// Plugin Admin de Better Auth : `user` ou `admin` (accès à l'administration).
-  role          String?   @default("user")
+  role             String?   @default("user")
   /// Compte suspendu : plus aucune session ne peut s'ouvrir.
-  banned        Boolean?  @default(false)
-  banReason     String?
+  banned           Boolean?  @default(false)
+  banReason        String?
   /// Fin de la suspension ; `null` : définitive.
-  banExpires    DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  sessions      Session[]
-  accounts      Account[]
+  banExpires       DateTime?
+  /// Préférence (champ additionnel de Better Auth) : en mains libres, toucher l'orbe mène à la réécoute au lieu d'envoyer.
+  reviewBeforeSend Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  sessions         Session[]
+  accounts         Account[]
 
   // Relations sociales (voir plus bas)
   friendshipsAsA           Friendship[]      @relation("FriendshipUserA")
