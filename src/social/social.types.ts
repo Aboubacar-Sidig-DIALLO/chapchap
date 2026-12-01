@@ -167,6 +167,12 @@ export type SocialNotice =
       type: 'invite-accepted';
       user: PublicUser;
       group: { id: string; name: string } | null;
+    }
+  /** `user`, son propriétaire, a supprimé ce groupe : vous n'en faites plus partie. */
+  | {
+      type: 'group-deleted';
+      user: PublicUser;
+      group: { id: string; name: string };
     };
 
 /** Événements Socket.io de l'espace `/social` (serveur → client). */

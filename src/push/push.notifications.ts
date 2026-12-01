@@ -172,5 +172,12 @@ export function socialNotification(
             title: notice.user.name,
             body: 'A accepté votre invitation : vous êtes amis',
           };
+    case 'group-deleted':
+      return {
+        ...base,
+        tag: `social:group-deleted:${notice.group.id}`,
+        title: notice.group.name,
+        body: `${notice.user.name} a supprimé le groupe`,
+      };
   }
 }

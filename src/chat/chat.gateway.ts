@@ -717,9 +717,14 @@ export class ChatGateway
 
   /**
    * Ferme une conversation pour ceux qui n'y ont plus accès. Quand plus aucun
-   * de ses membres n'y a droit (amitié rompue), ses messages sont effacés.
+   * de ses membres n'y a droit (amitié rompue, groupe supprimé), ses messages
+   * sont effacés.
    */
-  private async closeConversation({ conversationKey, userIds }: AccessRevoked) {
+  private async closeConversation({
+    conversationKey,
+    userIds,
+    isGone = false,
+  }: AccessRevoked) {
     const sockets = await this.server.in(conversationKey).fetchSockets();
     for (const socket of sockets) {
       if (userIds.includes(socket.data.user.id)) {
@@ -730,6 +735,7 @@ export class ChatGateway
 
     const members = sockets[0]?.data.conversation.memberIds;
     const everyoneRevoked =
+      isGone ||
       conversationKey.startsWith('direct:') ||
       (members?.every((id) => userIds.includes(id)) ?? false);
     if (everyoneRevoked) this.chatService.deleteConversation(conversationKey);

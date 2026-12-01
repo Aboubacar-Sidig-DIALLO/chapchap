@@ -5,6 +5,11 @@ import { Subject } from 'rxjs';
 export interface AccessRevoked {
   conversationKey: string;
   userIds: string[];
+  /**
+   * La conversation elle-même n'existe plus (groupe supprimé) : ses messages
+   * sont effacés, même si personne ne l'a ouverte en ce moment.
+   */
+  isGone?: boolean;
 }
 
 /**

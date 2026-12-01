@@ -16,6 +16,7 @@ import { GroupPhotosService } from './group-photos.service';
 import {
   ALL_ALLOWED,
   canInvite,
+  confirmsGroupName,
   groupPermissions,
   memberPermissions,
   roleOf,
@@ -67,6 +68,12 @@ export interface GroupInvited {
   invitedIds: string[];
 }
 
+/** Un groupe qui vient d'être supprimé, et ceux qui en étaient membres. */
+export interface DeletedGroup {
+  group: { id: string; name: string };
+  memberIds: string[];
+}
+
 /** Changement de rôle ou de restrictions d'un membre. */
 export interface MemberUpdate {
   role?: 'admin' | 'member';
@@ -94,7 +101,8 @@ const REQUIRED_ROLE = {
  * renomme, change sa photo, gère ses membres, leurs rôles et leurs
  * autorisations. Ses administrateurs l'aident : ils invitent des membres et
  * suppriment des messages. Pour partir, le propriétaire désigne son
- * successeur ; le dernier à partir supprime le groupe.
+ * successeur ; le dernier à partir supprime le groupe. Le propriétaire peut
+ * aussi le supprimer pour tous, en en recopiant le nom.
  *
  * Nul n'entre dans un groupe sans l'avoir choisi : ses amis y sont invités
  * (voir `GroupInvitationsService`), ou il suit un lien d'invitation.
@@ -461,6 +469,36 @@ export class GroupsService {
     return remaining;
   }
 
+  /**
+   * Le propriétaire supprime le groupe, pour tous : membres, invitations et
+   * photo disparaissent avec lui. Il en recopie le nom (`confirmName`), pour
+   * que ce ne soit jamais un accident. Renvoie le groupe et ses membres d'alors.
+   */
+  async delete(
+    userId: string,
+    groupId: string,
+    confirmName: string,
+  ): Promise<DeletedGroup> {
+    const { deleted, photo } = await this.prisma.$transaction(async (tx) => {
+      const group = await this.require(tx, userId, groupId, 'owner');
+      if (!confirmsGroupName(confirmName, group.name)) {
+        throw new BadRequestException(
+          'Le nom saisi ne correspond pas à celui du groupe',
+        );
+      }
+      const memberIds = await memberIdsOf(tx, groupId);
+      // Membres et invitations suivent (suppression en cascade).
+      await tx.group.delete({ where: { id: groupId } });
+      return {
+        deleted: { group: { id: groupId, name: group.name }, memberIds },
+        photo: group.photo,
+      };
+    });
+
+    await this.groupPhotos.remove(photo);
+    return deleted;
+  }
+
   private async update(
     groupId: string,
     data: Prisma.GroupUpdateInput,
@@ -538,7 +576,7 @@ export async function requireRole(
     select: {
       userId: true,
       role: true,
-      group: { select: { ownerId: true, photo: true } },
+      group: { select: { name: true, ownerId: true, photo: true } },
     },
   });
   if (!member) throw new NotFoundException(NOT_FOUND);

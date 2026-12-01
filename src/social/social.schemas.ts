@@ -84,3 +84,16 @@ export const leaveGroupSchema = z
   .default({});
 
 export type LeaveGroupInput = z.infer<typeof leaveGroupSchema>;
+
+/**
+ * Le propriétaire supprime son groupe en en recopiant le nom : la
+ * correspondance est vérifiée par `GroupsService.delete`.
+ */
+export const deleteGroupSchema = z.object({
+  confirmName: z
+    .string({ error: 'Saisissez le nom du groupe pour confirmer' })
+    // Marge pour les espaces en trop, retirés à la comparaison.
+    .max(GROUP_NAME_MAX_LENGTH * 2, 'Nom de groupe trop long'),
+});
+
+export type DeleteGroupInput = z.infer<typeof deleteGroupSchema>;

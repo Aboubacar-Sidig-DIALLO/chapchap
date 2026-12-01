@@ -25,6 +25,8 @@ import { GROUP_PHOTO_MAX_SIZE } from './social.constants';
 import {
   type CreateGroupInput,
   createGroupSchema,
+  type DeleteGroupInput,
+  deleteGroupSchema,
   type GroupPermissionsInput,
   groupPermissionsSchema,
   idSchema,
@@ -277,6 +279,39 @@ export class GroupsController {
       userIds: [me],
     });
     if (remainingIds.length > 0) this.socialEvents.groupUpdated(groupId);
+  }
+
+  /**
+   * `DELETE /groups/:groupId` : supprime le groupe pour tous (propriétaire,
+   * qui en recopie le nom). Les membres en sont avertis, et sa conversation
+   * se ferme avec ses messages.
+   */
+  @Delete(':groupId')
+  @HttpCode(204)
+  async delete(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(deleteGroupSchema)) body: DeleteGroupInput,
+  ): Promise<void> {
+    const me = session.user.id;
+    const { group, memberIds } = await this.groupsService.delete(
+      me,
+      groupId,
+      body.confirmName,
+    );
+    const others = memberIds.filter((id) => id !== me);
+    this.socialGateway.notifyChange(others, {
+      type: 'group-deleted',
+      user: toPublicUser(session.user),
+      group,
+    });
+    // Mes autres onglets et appareils se mettent à jour, sans annonce.
+    this.socialGateway.notifyChange([me]);
+    this.socialEvents.revokeAccess({
+      conversationKey: groupKey(groupId),
+      userIds: memberIds,
+      isGone: true,
+    });
   }
 
   /** Annonce l'invitation à ceux qui viennent de la recevoir. */

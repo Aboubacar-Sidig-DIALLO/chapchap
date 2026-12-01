@@ -2,6 +2,7 @@ import {
   actionsOfMessage,
   ALL_ALLOWED,
   canInvite,
+  confirmsGroupName,
   restrictionError,
   rightsOf,
   roleOf,
@@ -85,6 +86,23 @@ describe('group rights', () => {
       expect(restrictionError(rights, ['write'])).toBeNull();
       expect(restrictionError(rights, ['voice'])).toMatch(/administrateurs/);
       expect(restrictionError(rights, ['call'])).toMatch(/ne pouvez plus/);
+    });
+  });
+
+  describe('confirmsGroupName', () => {
+    it('accepte le nom recopié, sans tenir compte de la casse ni des espaces', () => {
+      expect(confirmsGroupName('Les Copains', 'Les Copains')).toBe(true);
+      expect(confirmsGroupName('  les   copains ', 'Les Copains')).toBe(true);
+      // Accent composé (clavier mobile) ou précomposé : même lettre.
+      expect(confirmsGroupName('été', 'été')).toBe(true);
+    });
+
+    it('refuse un autre nom, un nom partiel ou vide', () => {
+      expect(confirmsGroupName('Les Copain', 'Les Copains')).toBe(false);
+      expect(confirmsGroupName('Les Copines', 'Les Copains')).toBe(false);
+      expect(confirmsGroupName('ete', 'été')).toBe(false);
+      expect(confirmsGroupName('', 'Les Copains')).toBe(false);
+      expect(confirmsGroupName('', '   ')).toBe(false);
     });
   });
 });
