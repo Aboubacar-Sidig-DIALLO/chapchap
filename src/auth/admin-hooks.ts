@@ -7,13 +7,14 @@ import {
 } from 'better-auth/api';
 import { accountEvents } from './account-events';
 import { AUTH_ERROR } from './auth.constants';
-import { ADMIN_ROLE, isAdmin } from './roles';
+import { knownDeviceStore } from './known-devices/known-device-store';
+import { ADMIN_ROLE } from './roles';
 
 /**
  * Règles d'accès ajoutées au plugin Admin de Better Auth.
  *
- * Mots de passe : seuls les administrateurs en ont un, et se connectent avec ;
- * les autres comptes se connectent par email seul (`email-only.plugin.ts`).
+ * Mots de passe : chaque compte en a un. Un administrateur le saisit à
+ * chaque connexion, sans jamais passer par l'email seul.
  */
 
 interface AdminBody {
@@ -53,36 +54,14 @@ export const adminBeforeHook = createAuthMiddleware(async (ctx) => {
   const body = bodyOf(ctx);
 
   switch (ctx.path) {
-    // Connexion par mot de passe : administrateurs uniquement. Même réponse
-    // qu'un mot de passe faux, pour ne rien révéler des autres comptes.
-    case '/sign-in/email': {
-      const email = typeof body.email === 'string' ? body.email : '';
-      const found = email
-        ? await ctx.context.internalAdapter.findUserByEmail(email)
-        : null;
-      if (found && !isAdmin(found.user)) {
-        throw new APIError('UNAUTHORIZED', {
-          code: AUTH_ERROR.INVALID_EMAIL_OR_PASSWORD,
-          message: 'Adresse ou mot de passe incorrect',
-        });
-      }
-      return;
-    }
-
-    // Un administrateur est créé avec son mot de passe ; un utilisateur, sans.
+    // Sans mot de passe, le compte ne pourrait se connecter nulle part.
     case '/admin/create-user': {
       const hasPasswordInput =
         typeof body.password === 'string' && body.password !== '';
-      if (grantsAdmin(body.role) && !hasPasswordInput) {
+      if (!hasPasswordInput) {
         reject(
-          AUTH_ERROR.ADMIN_PASSWORD_REQUIRED,
-          'Un administrateur doit avoir un mot de passe',
-        );
-      }
-      if (!grantsAdmin(body.role) && hasPasswordInput) {
-        reject(
-          AUTH_ERROR.PASSWORD_ADMIN_ONLY,
-          'Seuls les administrateurs ont un mot de passe',
+          AUTH_ERROR.ACCOUNT_PASSWORD_REQUIRED,
+          'Un compte se crée avec son mot de passe',
         );
       }
       return;
@@ -123,19 +102,16 @@ export const adminAfterHook = createAuthMiddleware(async (ctx) => {
       accountEvents.signedOutEverywhere$.next({ userId });
       return;
 
-    case '/admin/set-role': {
-      if (grantsAdmin(body.role)) {
-        // Nouvel administrateur : ses sessions ouvertes sans mot de passe se
-        // ferment ; il se reconnecte avec le sien.
-        await endSessions(ctx, userId);
-        return;
-      }
-      // Plus administrateur : son mot de passe disparaît, il se connectera par email seul.
-      const credential =
-        await ctx.context.internalAdapter.findCredentialAccount(userId);
-      if (credential)
-        await ctx.context.internalAdapter.deleteAccount(credential.id);
+    // Nouvel administrateur : il se reconnecte, avec son mot de passe.
+    case '/admin/set-role':
+      if (grantsAdmin(body.role)) await endSessions(ctx, userId);
       return;
-    }
+
+    // Nouveau mot de passe (oubli, compromission) : plus aucune session ni
+    // aucun appareil de confiance ne tient avec l'ancien.
+    case '/admin/set-user-password':
+      await knownDeviceStore.forgetAllExcept(userId, null);
+      await endSessions(ctx, userId);
+      return;
   }
 });

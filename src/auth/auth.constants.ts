@@ -9,8 +9,8 @@ export const SESSION_UPDATE_AGE_SECONDS = 24 * 60 * 60;
 export const AUTH_RATE_LIMIT_PER_MINUTE = 5;
 
 /**
- * Mots de passe, réservés aux administrateurs — à garder synchronisés avec le
- * front (`chat-nextjs/src/features/auth/lib/password.ts`).
+ * Mots de passe de tous les comptes — à garder synchronisés avec le front
+ * (`chap-client/src/features/auth/lib/password.ts`).
  */
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 128;
@@ -24,9 +24,13 @@ export const AUTH_ERROR = {
   NAME_TOO_LONG: 'NAME_TOO_LONG',
   INVALID_EMAIL: 'INVALID_EMAIL',
   ACCOUNT_EXISTS: 'ACCOUNT_EXISTS',
-  ACCOUNT_NOT_FOUND: 'ACCOUNT_NOT_FOUND',
+  /**
+   * Connexion par email seul : cet appareil n'a jamais servi à se connecter à
+   * ce compte avec son mot de passe. Même réponse que l'adresse existe ou non.
+   */
+  DEVICE_NOT_RECOGNIZED: 'DEVICE_NOT_RECOGNIZED',
   EMAIL_UNCHANGED: 'EMAIL_UNCHANGED',
-  /** Suppression : l'adresse tapée pour confirmer n'est pas celle du compte. */
+  /** Compte sans mot de passe : l'adresse tapée pour confirmer n'est pas la sienne. */
   EMAIL_MISMATCH: 'EMAIL_MISMATCH',
   /** Administration : un administrateur ne change pas son propre rôle. */
   CANNOT_CHANGE_OWN_ROLE: 'CANNOT_CHANGE_OWN_ROLE',
@@ -34,10 +38,18 @@ export const AUTH_ERROR = {
   PASSWORD_REQUIRED: 'PASSWORD_REQUIRED',
   /** Administration : un administrateur doit avoir un mot de passe. */
   ADMIN_PASSWORD_REQUIRED: 'ADMIN_PASSWORD_REQUIRED',
-  /** Administration : le mot de passe est réservé aux administrateurs. */
-  PASSWORD_ADMIN_ONLY: 'PASSWORD_ADMIN_ONLY',
-  /** Même code que Better Auth : adresse inconnue ou mot de passe faux, sans distinction. */
+  /** Administration : un compte se crée avec son mot de passe. */
+  ACCOUNT_PASSWORD_REQUIRED: 'ACCOUNT_PASSWORD_REQUIRED',
+  /** Mêmes codes que Better Auth : adresse inconnue ou mot de passe faux, sans distinction. */
   INVALID_EMAIL_OR_PASSWORD: 'INVALID_EMAIL_OR_PASSWORD',
+  /** Mot de passe du compte faux (confirmation d'une action sensible). */
+  INVALID_PASSWORD: 'INVALID_PASSWORD',
+  PASSWORD_TOO_SHORT: 'PASSWORD_TOO_SHORT',
+  PASSWORD_TOO_LONG: 'PASSWORD_TOO_LONG',
+  /** Le compte a déjà un mot de passe : il se change, avec l'actuel. */
+  PASSWORD_ALREADY_SET: 'PASSWORD_ALREADY_SET',
+  /** Une session « en tant que » ne touche pas au mot de passe du compte. */
+  PASSWORD_NOT_ALLOWED: 'PASSWORD_NOT_ALLOWED',
   /** Connexion par QR code : code expiré, déjà utilisé ou inconnu. */
   QR_LOGIN_EXPIRED: 'QR_LOGIN_EXPIRED',
   /** Connexion par QR code : un autre téléphone est déjà en train de le confirmer. */

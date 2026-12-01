@@ -1,4 +1,8 @@
-import type { BetterAuthPlugin, GenericEndpointContext } from 'better-auth';
+import type {
+  BetterAuthPlugin,
+  GenericEndpointContext,
+  User,
+} from 'better-auth';
 import {
   APIError,
   createAuthEndpoint,
@@ -9,20 +13,26 @@ import { deleteSessionCookie, setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 import { accountEvents } from './account-events';
 import { AUTH_ERROR, AUTH_RATE_LIMIT_PER_MINUTE } from './auth.constants';
+import { readDeviceToken } from './known-devices/known-device-cookie';
+import { knownDeviceStore } from './known-devices/known-device-store';
+import { findPasswordHash } from './passwords.plugin';
 import { isAdmin } from './roles';
 
-const SIGN_UP_PATH = '/sign-up/email-only';
 const SIGN_IN_PATH = '/sign-in/email-only';
 const CHANGE_EMAIL_PATH = '/change-email/email-only';
 const DELETE_ACCOUNT_PATH = '/delete-account/email-only';
 
-/** Routes freinées : chacune peut servir à tester des adresses en série. */
+/** Routes freinées : chacune peut servir à tester des adresses ou des mots de passe en série. */
 const RATE_LIMITED_PATHS = new Set([
-  SIGN_UP_PATH,
   SIGN_IN_PATH,
   CHANGE_EMAIL_PATH,
   DELETE_ACCOUNT_PATH,
 ]);
+
+const DEVICE_NOT_RECOGNIZED = new APIError('FORBIDDEN', {
+  code: AUTH_ERROR.DEVICE_NOT_RECOGNIZED,
+  message: 'Première connexion de cette adresse sur cet appareil',
+});
 
 /** Adresse sans espaces superflus, en minuscules, et de forme valide. */
 function parseEmail(value: string): string {
@@ -36,6 +46,41 @@ function parseEmail(value: string): string {
   return email;
 }
 
+/** Ce qui confirme une action sensible : le mot de passe, ou l'adresse pour un compte qui n'en a pas. */
+const confirmationSchema = z.object({
+  password: z.string().optional(),
+  email: z.string().optional(),
+});
+
+/**
+ * Le titulaire confirme une action sensible avec son mot de passe : une
+ * session laissée ouverte ne suffit pas. Un compte créé avant les mots de
+ * passe confirme avec son adresse.
+ */
+async function assertConfirmed(
+  ctx: GenericEndpointContext,
+  user: User,
+  { password, email }: z.infer<typeof confirmationSchema>,
+) {
+  const hash = await findPasswordHash(ctx, user.id);
+  if (!hash) {
+    if (email !== undefined && parseEmail(email) === user.email) return;
+    throw new APIError('BAD_REQUEST', {
+      code: AUTH_ERROR.EMAIL_MISMATCH,
+      message: "Ce n'est pas l'adresse de votre compte",
+    });
+  }
+  const isValid =
+    password !== undefined &&
+    (await ctx.context.password.verify({ hash, password }));
+  if (!isValid) {
+    throw new APIError('BAD_REQUEST', {
+      code: AUTH_ERROR.INVALID_PASSWORD,
+      message: 'Mot de passe incorrect',
+    });
+  }
+}
+
 /**
  * Ferme toutes les sessions de l'utilisateur, sur tous ses appareils, et
  * efface le cookie de celle-ci. Ses connexions temps réel se ferment aussi.
@@ -47,54 +92,28 @@ async function signOutEverywhere(ctx: GenericEndpointContext, userId: string) {
 }
 
 /**
- * Plugin Better Auth : inscription et connexion par simple adresse email,
- * sans mot de passe ni vérification ; changement d'adresse et suppression du
- * compte dans la même logique.
+ * Plugin Better Auth : connexion par simple adresse email, depuis un appareil
+ * de confiance du compte, c'est-à-dire un appareil où l'on s'est déjà
+ * connecté avec email et mot de passe (`known-devices/`). Ailleurs, le mot de
+ * passe est demandé (`/sign-in/email`). Les administrateurs le saisissent
+ * toujours.
  *
- * ⚠️ Connaître l'email d'un compte suffit pour s'y connecter. Ce choix
- * privilégie la simplicité ; pour vérifier la possession de l'adresse,
- * remplacer ce plugin par `emailOTP` ou `magicLink` de Better Auth.
- * Les administrateurs en sont exclus : ils se connectent avec un mot de passe.
+ * Aussi : changement d'adresse et suppression du compte, confirmés par le
+ * mot de passe.
  *
- * Les comptes, sessions et cookies restent entièrement gérés par Better Auth
- * (hooks, durée de session, cookie httpOnly, protection CSRF, limitation de débit).
+ * Inscription : route `/sign-up/email` de Better Auth (nom, email, mot de
+ * passe), qui ouvre aussitôt une session.
  */
 export const emailOnly = () =>
   ({
     id: 'email-only',
     endpoints: {
-      /** Crée le compte puis ouvre directement une session. */
-      signUpEmailOnly: createAuthEndpoint(
-        SIGN_UP_PATH,
-        {
-          method: 'POST',
-          use: [formCsrfMiddleware],
-          body: z.object({ name: z.string(), email: z.string() }),
-        },
-        async (ctx) => {
-          const email = parseEmail(ctx.body.email);
-          const { internalAdapter } = ctx.context;
-
-          if (await internalAdapter.findUserByEmail(email)) {
-            throw new APIError('BAD_REQUEST', {
-              code: AUTH_ERROR.ACCOUNT_EXISTS,
-              message: 'Un compte existe déjà avec cette adresse',
-            });
-          }
-
-          // Le nom est validé et nettoyé par `databaseHooks.user.create` (auth.ts).
-          const user = await internalAdapter.createUser(
-            { email, name: ctx.body.name, emailVerified: false },
-            { method: 'email-only' },
-          );
-          const session = await internalAdapter.createSession(user.id);
-          await setSessionCookie(ctx, { session, user });
-
-          return ctx.json({ user: { id: user.id, name: user.name, email } });
-        },
-      ),
-
-      /** Ouvre une session sur le compte associé à cette adresse. */
+      /**
+       * Ouvre une session sur le compte associé à cette adresse, depuis un
+       * de ses appareils de confiance seulement. Ailleurs, la réponse est la
+       * même que l'adresse existe ou non : essayer des adresses en série
+       * n'apprend rien et n'ouvre rien.
+       */
       signInEmailOnly: createAuthEndpoint(
         SIGN_IN_PATH,
         {
@@ -106,20 +125,21 @@ export const emailOnly = () =>
           const email = parseEmail(ctx.body.email);
           const { internalAdapter } = ctx.context;
 
+          const token = await readDeviceToken(ctx);
+          if (!token) throw DEVICE_NOT_RECOGNIZED;
           const found = await internalAdapter.findUserByEmail(email);
-          if (!found) {
-            throw new APIError('BAD_REQUEST', {
-              code: AUTH_ERROR.ACCOUNT_NOT_FOUND,
-              message: 'Aucun compte avec cette adresse',
-            });
+          if (
+            !found ||
+            !(await knownDeviceStore.isKnownFor(found.user.id, token))
+          ) {
+            throw DEVICE_NOT_RECOGNIZED;
           }
 
           const { user } = found;
-          // Un administrateur se connecte avec son mot de passe (`/sign-in/email`).
           if (isAdmin(user)) {
             throw new APIError('BAD_REQUEST', {
               code: AUTH_ERROR.PASSWORD_REQUIRED,
-              message: 'Ce compte se connecte avec un mot de passe',
+              message: 'Ce compte se connecte avec son mot de passe',
             });
           }
           const session = await internalAdapter.createSession(user.id);
@@ -135,15 +155,17 @@ export const emailOnly = () =>
        *
        * La route `/change-email` de Better Auth n'est pas utilisée : pour ne pas
        * révéler les adresses existantes, elle répond « succès » sans rien faire
-       * quand l'adresse est prise. Ici, se reconnecter avec cette adresse
-       * ouvrirait le compte de quelqu'un d'autre : l'erreur doit être dite.
+       * quand l'adresse est prise. Ici, l'erreur doit être dite.
        */
       changeEmailEmailOnly: createAuthEndpoint(
         CHANGE_EMAIL_PATH,
         {
           method: 'POST',
           use: [formCsrfMiddleware, sessionMiddleware],
-          body: z.object({ newEmail: z.string() }),
+          body: z.object({
+            newEmail: z.string(),
+            password: z.string().optional(),
+          }),
         },
         async (ctx) => {
           const { user } = ctx.context.session;
@@ -156,6 +178,10 @@ export const emailOnly = () =>
               message: "C'est déjà l'adresse de votre compte",
             });
           }
+          await assertConfirmed(ctx, user, {
+            password: ctx.body.password,
+            email: user.email,
+          });
           if (await internalAdapter.findUserByEmail(newEmail)) {
             throw new APIError('BAD_REQUEST', {
               code: AUTH_ERROR.ACCOUNT_EXISTS,
@@ -172,28 +198,22 @@ export const emailOnly = () =>
 
       /**
        * Supprime le compte et tout ce qui s'y rattache (sessions, amis,
-       * groupes), après confirmation par son adresse email : c'est elle qui
-       * ouvre le compte, elle tient lieu de mot de passe.
+       * groupes), confirmé par le mot de passe (ou l'adresse, pour un compte
+       * qui n'en a pas).
        *
-       * Remplace `/delete-user` de Better Auth, qui exige une session ouverte
-       * depuis moins d'un jour (sans mot de passe à redemander) : une contrainte
-       * qui, ici, ne protégerait de rien et bloquerait les sessions plus anciennes.
+       * Remplace `/delete-user` de Better Auth, qui exige en plus une session
+       * ouverte depuis moins d'un jour : le mot de passe protège déjà.
        */
       deleteAccountEmailOnly: createAuthEndpoint(
         DELETE_ACCOUNT_PATH,
         {
           method: 'POST',
           use: [formCsrfMiddleware, sessionMiddleware],
-          body: z.object({ email: z.string() }),
+          body: confirmationSchema,
         },
         async (ctx) => {
           const { user } = ctx.context.session;
-          if (parseEmail(ctx.body.email) !== user.email) {
-            throw new APIError('BAD_REQUEST', {
-              code: AUTH_ERROR.EMAIL_MISMATCH,
-              message: "Ce n'est pas l'adresse de votre compte",
-            });
-          }
+          await assertConfirmed(ctx, user, ctx.body);
 
           // Sessions supprimées en cascade ; connexions fermées et proches
           // prévenus par `databaseHooks.user.delete` (`user-delete-hooks.ts`).
@@ -205,7 +225,6 @@ export const emailOnly = () =>
       ),
     },
 
-    // Freine les essais d'adresses en série (actif quand `rateLimit` l'est).
     rateLimit: [
       {
         pathMatcher: (path) => RATE_LIMITED_PATHS.has(path),

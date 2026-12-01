@@ -2,12 +2,14 @@ import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { APIError } from 'better-auth/api';
 import { admin } from 'better-auth/plugins/admin';
+import { haveIBeenPwned } from 'better-auth/plugins/haveibeenpwned';
 import { CLIENT_ORIGIN } from '../config';
 import { prisma } from '../database/prisma';
 import { accountEvents } from './account-events';
 import { adminAfterHook, adminBeforeHook } from './admin-hooks';
 import {
   AUTH_ERROR,
+  AUTH_RATE_LIMIT_PER_MINUTE,
   IMPERSONATION_SESSION_SECONDS,
   MAX_NAME_LENGTH,
   MAX_PASSWORD_LENGTH,
@@ -18,7 +20,9 @@ import {
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
 import { passkeys } from './passkeys';
+import { passwords, SET_PASSWORD_PATH } from './passwords.plugin';
 import { devices } from './devices/devices.plugin';
+import { knownDevices } from './known-devices/known-devices.plugin';
 import { sessionHooks } from './devices/session-hooks';
 import { qrLogin } from './qr-login/qr-login.plugin';
 import { userDeleteHooks } from './user-delete-hooks';
@@ -57,16 +61,18 @@ function isPreferencesOnly(body: unknown) {
 }
 
 /**
- * Authentification par simple adresse email, sans mot de passe :
- * - inscription : nom (ou pseudo) + email → compte créé, session ouverte ;
- * - connexion : email d'un compte existant → session ouverte.
+ * Authentification :
+ * - inscription : nom (ou pseudo), email et mot de passe → compte créé,
+ *   session ouverte aussitôt (`/sign-up/email`) ;
+ * - connexion avec email et mot de passe (`/sign-in/email`), sur tout
+ *   appareil : il devient alors un appareil de confiance du compte ;
+ * - connexion par email seul, depuis un appareil de confiance seulement
+ *   (`./email-only.plugin.ts`, `./known-devices/`) ;
+ * - clé d'accès ou QR code, en complément.
  *
- * Les deux routes viennent du plugin `emailOnly` (`./email-only.plugin.ts`).
- *
- * Administrateurs : connexion par email et mot de passe (`/sign-in/email`),
- * et non par email seul. Ils gèrent les comptes avec le plugin Admin de
- * Better Auth (`/api/auth/admin/*`) ; le premier se nomme avec
- * `pnpm admin:grant <email>`. Règles d'accès : `./admin-hooks.ts`.
+ * Administrateurs : toujours email et mot de passe. Ils gèrent les comptes
+ * avec le plugin Admin de Better Auth (`/api/auth/admin/*`) ; le premier se
+ * nomme avec `pnpm admin:grant <email>`. Règles d'accès : `./admin-hooks.ts`.
  *
  * Variables d'environnement lues par Better Auth : `BETTER_AUTH_SECRET`
  * (signature des cookies) et `BETTER_AUTH_URL` (URL publique de cette API).
@@ -76,17 +82,25 @@ export const auth = betterAuth({
   // Seul le front a le droit d'appeler l'API d'authentification (protection CSRF).
   trustedOrigins: [CLIENT_ORIGIN],
 
-  // Actif aussi en développement (par défaut : production seulement).
-  rateLimit: { enabled: true },
+  // Actif aussi en développement (par défaut : production seulement). Les
+  // routes à mot de passe sont freinées contre les essais en série.
+  rateLimit: {
+    enabled: true,
+    customRules: {
+      '/sign-in/email': { window: 60, max: AUTH_RATE_LIMIT_PER_MINUTE },
+      '/sign-up/email': { window: 60, max: AUTH_RATE_LIMIT_PER_MINUTE },
+    },
+  },
 
   // IP du client déposée par le serveur lui-même (`./client-ip.ts`), jamais
   // un en-tête fourni par le navigateur.
   advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
 
-  // Réservé aux administrateurs (voir `admin-hooks.ts`) : jamais d'inscription par mot de passe.
+  // Le compte créé, la session s'ouvre aussitôt (`autoSignIn`). Mots de
+  // passe hachés par Better Auth (scrypt), jamais gardés ni renvoyés en clair.
   emailAndPassword: {
     enabled: true,
-    disableSignUp: true,
+    autoSignIn: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
     revokeSessionsOnPasswordReset: true,
@@ -157,12 +171,30 @@ export const auth = betterAuth({
 
   plugins: [
     emailOnly(),
+    // Mot de passe du compte : statut, premier mot de passe (`passwords.plugin.ts`).
+    passwords(),
+    // Refuse un mot de passe déjà divulgué dans une fuite connue ; seul le
+    // début de son empreinte SHA-1 quitte le serveur (k-anonymat).
+    haveIBeenPwned({
+      paths: [
+        '/sign-up/email',
+        '/change-password',
+        SET_PASSWORD_PATH,
+        '/admin/create-user',
+        '/admin/set-user-password',
+      ],
+      customPasswordCompromisedMessage:
+        'Ce mot de passe figure dans une fuite de données connue',
+    }),
     // Connexion d'un ordinateur par QR code, confirmée sur le téléphone (`qr-login/`).
     qrLogin(),
     // Clés d'accès : empreinte ou visage, sans email ni mot de passe (`passkeys.ts`).
     passkeys(),
     // Mes appareils connectés : la liste de ses sessions, et « Déconnecter » (`devices/`).
     devices(),
+    // Appareils de confiance : connectés une fois avec le mot de passe, ils se
+    // reconnectent par email seul (`known-devices/`).
+    knownDevices(),
     admin({
       defaultRole: 'user',
       adminRoles: ['admin'],

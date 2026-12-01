@@ -8,6 +8,8 @@ import {
 import { z } from 'zod';
 import { AUTH_ERROR } from '../auth.constants';
 import { describeDevice, type DeviceKind } from '../device-label';
+import { readDeviceToken } from '../known-devices/known-device-cookie';
+import { knownDeviceStore } from '../known-devices/known-device-store';
 import { sessionActivity } from '../session-activity';
 import { isImpersonated } from '../session-guards';
 
@@ -96,7 +98,8 @@ function assertOwnSession(ctx: GenericEndpointContext) {
  * Plugin Better Auth : « Mes appareils connectés ». Chaque session est un
  * appareil ; l'utilisateur les voit (« iPhone · Paris · il y a 2 min ») et
  * peut en déconnecter un, ou tous les autres d'un coup — par exemple après
- * un téléphone perdu.
+ * un téléphone perdu. Un appareil déconnecté ainsi cesse d'être de confiance
+ * (`known-devices/`) : l'adresse email ne suffit plus pour y revenir.
  *
  * La suppression passe par Better Auth (`deleteSession`) : la session cesse
  * aussitôt de valoir (pas de cache de session), ses connexions temps réel se
@@ -142,6 +145,7 @@ export const devices = () =>
           );
           if (target) {
             await ctx.context.internalAdapter.deleteSession(target.token);
+            await knownDeviceStore.forgetBySessions(user.id, [target.id]);
           }
           // Déjà partie (expirée, déconnectée ailleurs) : le résultat est le même.
           return ctx.json({ ok: true });
@@ -161,6 +165,11 @@ export const devices = () =>
           for (const other of others) {
             await ctx.context.internalAdapter.deleteSession(other.token);
           }
+          // Y compris ceux déjà déconnectés : seul celui-ci reste de confiance.
+          await knownDeviceStore.forgetAllExcept(
+            user.id,
+            await readDeviceToken(ctx),
+          );
           return ctx.json({ count: others.length });
         },
       ),

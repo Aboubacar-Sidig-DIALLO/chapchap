@@ -36,6 +36,7 @@ model User {
   sessions         Session[]
   accounts         Account[]
   passkeys         Passkey[]
+  knownDevices     KnownDevice[]
 
   // Relations sociales (voir plus bas)
   friendshipsAsA           Friendship[]       @relation("FriendshipUserA")
@@ -76,6 +77,27 @@ model Session {
 
   @@index([userId])
   @@map("session")
+}
+
+/// Appareil de confiance : un navigateur où le compte s'est déjà connecté. Lui seul peut se
+/// reconnecter par simple adresse email (voir `src/auth/known-devices/`).
+/// Le navigateur garde le jeton dans un cookie httpOnly signé ; seule son empreinte est ici.
+model KnownDevice {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Empreinte SHA-256 du jeton du navigateur (un même navigateur peut servir à plusieurs comptes).
+  tokenHash  String
+  /// Dernière session ouverte depuis cet appareil : la déconnecter à distance l'oublie aussi.
+  sessionId  String?
+  createdAt  DateTime @default(now())
+  /// Sans usage pendant trop longtemps, l'appareil n'est plus reconnu.
+  lastUsedAt DateTime @default(now())
+
+  @@unique([userId, tokenHash])
+  @@index([tokenHash])
+  @@index([sessionId])
+  @@map("known_device")
 }
 
 /// Clé d'accès (passkey, plugin de Better Auth) : se connecter avec son empreinte ou son visage.
