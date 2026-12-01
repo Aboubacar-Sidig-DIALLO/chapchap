@@ -3,9 +3,26 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
+import {
+  type ConversationRef,
+  directKeyMembers,
+} from '../social/conversation-access.service';
 import { CLEANUP_INTERVAL_MS } from './chat.constants';
-import type { ChatUser } from './chat.types';
+import type { ChatUser, UnreadConversation } from './chat.types';
 import { ConversationStore } from './conversation-store';
+
+const GROUP_KEY_PREFIX = 'group:';
+
+/** La conversation `key` vue par `userId` : l'ami avec qui il parle, ou le groupe. */
+function refFor(key: string, userId: string): ConversationRef | null {
+  if (key.startsWith(GROUP_KEY_PREFIX)) {
+    return { type: 'group', groupId: key.slice(GROUP_KEY_PREFIX.length) };
+  }
+  const members = directKeyMembers(key);
+  if (!members?.includes(userId)) return null;
+  const friendId = members[0] === userId ? members[1] : members[0];
+  return { type: 'direct', userId: friendId };
+}
 
 interface Connection {
   user: ChatUser;
@@ -49,6 +66,26 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
   /** La conversation `key` si elle a déjà des messages en mémoire, sans la créer. */
   find(key: string): ConversationStore | undefined {
     return this.stores.get(key);
+  }
+
+  /**
+   * Les non-lus de `userId`, par conversation : les messages qu'il attend
+   * encore de voir, reçus même pendant son absence. Seuls ses destinataires
+   * attendent un message (membres à l'envoi, et toujours membres) : rien
+   * d'une conversation qui ne le concerne pas ne peut apparaître.
+   */
+  unreadFor(userId: string, now = Date.now()): UnreadConversation[] {
+    const unread: UnreadConversation[] = [];
+    for (const [key, store] of this.stores) {
+      const messages = store.unseenBy(userId, now);
+      const conversation = refFor(key, userId);
+      if (messages.length === 0 || !conversation) continue;
+      unread.push({
+        conversation,
+        messages: messages.map(({ id, expiresAt }) => ({ id, expiresAt })),
+      });
+    }
+    return unread;
   }
 
   /** Efface tous les messages d'une conversation (ex. amitié rompue). */

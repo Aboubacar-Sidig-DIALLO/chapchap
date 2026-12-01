@@ -389,3 +389,47 @@ describe('ConversationStore (compléter son dernier vocal)', () => {
     expect(store.extendVoice('text', alice, voice('v2', 9000)).ok).toBe(false);
   });
 });
+
+describe('Non-lus (pastilles de l’accueil, même après une absence)', () => {
+  const now = sentAt + 1000;
+
+  it('compte les messages que le destinataire n’a pas encore vus', () => {
+    const store = new ConversationStore();
+    send(store, 'm1');
+    const second = send(store, 'm2');
+
+    expect(store.unseenBy('bob', now).map((m) => m.id)).toEqual(['m1', 'm2']);
+    expect(store.unseenBy('alice', now)).toEqual([]);
+
+    store.markSeen('bob', second.seq - 1, now);
+    expect(store.unseenBy('bob', now).map((m) => m.id)).toEqual(['m2']);
+  });
+
+  it('oublie les messages supprimés ou expirés', () => {
+    const store = new ConversationStore();
+    send(store, 'm1');
+    send(store, 'm2');
+    store.deleteMessage('m1', alice);
+
+    expect(store.unseenBy('bob', now).map((m) => m.id)).toEqual(['m2']);
+    expect(store.unseenBy('bob', sentAt + UNSEEN_MESSAGE_TTL_MS)).toEqual([]);
+  });
+
+  it('les regroupe par conversation, vue par chacun de ses destinataires', () => {
+    const service = new ChatService();
+    send(service.conversation('direct:alice:bob'), 'd1');
+    send(service.conversation('group:g1'), 'g1', ['bob', 'carol']);
+    send(service.conversation('direct:alice:carol'), 'other', ['carol']);
+
+    const unread = service.unreadFor('bob', now);
+    expect(unread.map((item) => item.conversation)).toEqual([
+      { type: 'direct', userId: 'alice' },
+      { type: 'group', groupId: 'g1' },
+    ]);
+    expect(unread.map((item) => item.messages.map((m) => m.id))).toEqual([
+      ['d1'],
+      ['g1'],
+    ]);
+    expect(service.unreadFor('alice', now)).toEqual([]);
+  });
+});

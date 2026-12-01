@@ -4,7 +4,10 @@ import type {
 } from '../attachments/attachment.types';
 import type { CallServerEvents, CallSummary } from '../call/call.types';
 import type { AuthSocketData } from '../auth/socket-auth';
-import type { Conversation } from '../social/conversation-access.service';
+import type {
+  Conversation,
+  ConversationRef,
+} from '../social/conversation-access.service';
 import type {
   ConversationRights,
   GroupRole,
@@ -294,4 +297,18 @@ export interface ServerToClientEvents extends CallServerEvents {
 /** Données d'une connexion de chat : l'utilisateur (session) et sa conversation (accès vérifié). */
 export interface SocketData extends AuthSocketData {
   conversation: Conversation;
+}
+
+/** Un message pas encore vu : de quoi le compter, puis l'oublier à son expiration. */
+export interface UnreadMessage {
+  id: string;
+  /** Date ISO 8601 à laquelle le message disparaît. */
+  expiresAt: string;
+}
+
+/** Les messages pas encore vus d'une conversation, vue par leur destinataire. */
+export interface UnreadConversation {
+  /** L'ami qui vous a écrit, ou le groupe. */
+  conversation: ConversationRef;
+  messages: UnreadMessage[];
 }

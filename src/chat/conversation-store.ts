@@ -98,6 +98,19 @@ export class ConversationStore {
     });
   }
 
+  /**
+   * Les messages que `userId` attend encore de voir (ses non-lus) : ni
+   * supprimés, ni expirés. Ses propres messages n'en font jamais partie.
+   */
+  unseenBy(userId: string, now = Date.now()): ChatMessage[] {
+    return this.messages.filter(
+      (message) =>
+        !message.deletedBy &&
+        Date.parse(message.expiresAt) > now &&
+        message.countdown.waitingFor.includes(userId),
+    );
+  }
+
   isEmpty(): boolean {
     return this.messages.length === 0;
   }
