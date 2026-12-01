@@ -7,7 +7,7 @@ import {
   canOverrule,
   DIRECT_RIGHTS,
   directRights,
-  isBlocked,
+  isCutOff,
   confirmsGroupName,
   restrictionError,
   rightsOf,
@@ -164,19 +164,39 @@ describe('group rights', () => {
   describe('blocage entre amis', () => {
     it("laisse tout passer quand personne n'a bloqué l'autre", () => {
       expect(directRights(null)).toBe(DIRECT_RIGHTS);
-      expect(isBlocked(DIRECT_RIGHTS)).toBe(false);
+      expect(isCutOff(DIRECT_RIGHTS)).toBe(false);
     });
 
     it('coupe tout, dans les deux sens, avec la raison propre à chacun', () => {
       const mine = directRights('by-me');
       const theirs = directRights('by-them');
-      expect(isBlocked(mine)).toBe(true);
-      expect(isBlocked(theirs)).toBe(true);
+      expect(isCutOff(mine)).toBe(true);
+      expect(isCutOff(theirs)).toBe(true);
       expect(restrictionError(mine, ['write'])).toMatch(/débloquez-la/);
       expect(restrictionError(theirs, ['call'])).toBe(
         'Vous ne pouvez pas appeler cette personne pour le moment',
       );
       expect(restrictionError(theirs, ['voice'])).not.toBeNull();
+    });
+  });
+
+  describe('groupe verrouillé', () => {
+    it('ne laisse plus rien passer, pour personne, propriétaire compris', () => {
+      for (const role of ['owner', 'admin', 'member'] as const) {
+        const rights = rightsOf(role, ALL_ALLOWED, ALL_ALLOWED, true);
+        expect(isCutOff(rights)).toBe(true);
+        expect(restrictionError(rights, ['write'])).toMatch(/verrouillé/);
+        expect(restrictionError(rights, ['call'])).toMatch(/verrouillé/);
+      }
+    });
+
+    it('laisse la modération au propriétaire et aux administrateurs', () => {
+      expect(rightsOf('admin', ALL_ALLOWED, ALL_ALLOWED, true).moderate).toBe(
+        true,
+      );
+      expect(rightsOf('member', ALL_ALLOWED, ALL_ALLOWED, true).moderate).toBe(
+        false,
+      );
     });
   });
 });

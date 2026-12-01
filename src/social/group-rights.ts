@@ -32,6 +32,10 @@ const NO_RESTRICTION: ConversationRights['restrictions'] = {
   call: null,
 };
 
+/** Groupe verrouillé : la raison de tout refus, partout. */
+export const GROUP_LOCKED =
+  'Ce groupe est verrouillé par son propriétaire pour le moment';
+
 /** Entre amis : chacun écrit, parle et appelle librement, sans modération. */
 export const DIRECT_RIGHTS: ConversationRights = {
   moderate: false,
@@ -51,10 +55,17 @@ export function directRights(blocking: Blocking | null): ConversationRights {
   };
 }
 
-/** La communication est-elle bloquée entre amis (dans un sens ou dans l'autre) ? */
-export function isBlocked(rights: ConversationRights | null): boolean {
+/**
+ * Plus rien ne passe dans cette conversation, pas même une réaction : amis
+ * bloqués (dans un sens ou dans l'autre), ou groupe verrouillé.
+ */
+export function isCutOff(rights: ConversationRights | null): boolean {
   const restriction = rights?.restrictions.write;
-  return restriction === 'blocking' || restriction === 'blocked';
+  return (
+    restriction === 'blocking' ||
+    restriction === 'blocked' ||
+    restriction === 'locked'
+  );
 }
 
 /** Colonnes de `Group` : ce que les simples membres peuvent faire. */
@@ -135,15 +146,24 @@ export function canInvite(
 }
 
 /**
- * Ce qu'un membre peut faire. Le propriétaire et les administrateurs ne sont
- * jamais restreints ; un simple membre l'est par le groupe d'abord (l'action
- * est réservée aux administrateurs), puis à titre personnel.
+ * Ce qu'un membre peut faire. Groupe verrouillé : plus rien, pour personne
+ * (propriétaire compris, qui le déverrouille quand il veut). Sinon, le
+ * propriétaire et les administrateurs ne sont jamais restreints ; un simple
+ * membre l'est par le groupe d'abord (l'action est réservée aux
+ * administrateurs), puis à titre personnel.
  */
 export function rightsOf(
   role: GroupRole,
   group: GroupPermissions,
   member: GroupPermissions,
+  isLocked = false,
 ): ConversationRights {
+  if (isLocked) {
+    return {
+      moderate: role !== 'member',
+      restrictions: { write: 'locked', voice: 'locked', call: 'locked' },
+    };
+  }
   if (role !== 'member')
     return { moderate: true, restrictions: NO_RESTRICTION };
 
@@ -184,6 +204,7 @@ const RESTRICTION_MESSAGES: Record<GroupAction, Record<Restriction, string>> = {
     personal: 'Vous ne pouvez plus écrire dans ce groupe',
     blocking: 'Vous avez bloqué cette personne : débloquez-la pour lui écrire',
     blocked: 'Vous ne pouvez pas écrire à cette personne pour le moment',
+    locked: GROUP_LOCKED,
   },
   voice: {
     group:
@@ -193,12 +214,14 @@ const RESTRICTION_MESSAGES: Record<GroupAction, Record<Restriction, string>> = {
       'Vous avez bloqué cette personne : débloquez-la pour lui envoyer un vocal',
     blocked:
       'Vous ne pouvez pas envoyer de vocal à cette personne pour le moment',
+    locked: GROUP_LOCKED,
   },
   call: {
     group: 'Seuls les administrateurs peuvent lancer un appel dans ce groupe',
     personal: "Vous ne pouvez plus lancer d'appel dans ce groupe",
     blocking: 'Vous avez bloqué cette personne : débloquez-la pour l’appeler',
     blocked: 'Vous ne pouvez pas appeler cette personne pour le moment',
+    locked: GROUP_LOCKED,
   },
 };
 

@@ -9,6 +9,7 @@ import type { Prisma, PrismaClient } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
 import { canInvite, roleOf } from './group-rights';
 import {
+  assertUnlocked,
   BY_SENIORITY,
   clearPendingEntry,
   memberIdsOf,
@@ -27,6 +28,7 @@ const INVITATION_INCLUDE = {
       name: true,
       photo: true,
       ownerId: true,
+      lockedAt: true,
       members: {
         select: {
           userId: true,
@@ -89,6 +91,8 @@ export class GroupInvitationsService {
         include: INVITATION_INCLUDE,
       });
       if (!invitation) throw new NotFoundException(INVITATION_GONE);
+      // Verrouillé : l'invitation attend le déverrouillage, elle n'est pas perdue.
+      assertUnlocked(invitation.group);
       await tx.groupInvitation.delete({ where: { id: invitation.id } });
       if (!isStillValid(invitation)) return null;
 

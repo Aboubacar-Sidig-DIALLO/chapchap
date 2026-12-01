@@ -26,7 +26,7 @@ import {
 import {
   actionsOfMessage,
   DIRECT_RIGHTS,
-  isBlocked,
+  isCutOff,
   restrictionError,
 } from '../social/group-rights';
 import {
@@ -84,7 +84,8 @@ function conversationInfo(
 ): ConversationInfo {
   const { type, title, photoUrl } = conversation;
   const rights = rightsIn(conversation, userId) ?? DIRECT_RIGHTS;
-  return { type, title, photoUrl, rights };
+  const role = conversation.rolesByUser[userId] ?? 'member';
+  return { type, title, photoUrl, rights, role };
 }
 
 function isUserActivity(value: unknown): value is UserActivity {
@@ -584,8 +585,8 @@ export class ChatGateway
     if (emoji !== null && !isReactionEmoji(emoji)) return;
     // Le moment lui-même est vérifié par la conversation, qui connaît le vocal.
     if (atMs !== undefined && atMs !== null && typeof atMs !== 'number') return;
-    // Entre amis bloqués, même une réaction ne passe pas.
-    if (isBlocked(rightsIn(client.data.conversation, client.data.user.id))) {
+    // Amis bloqués, groupe verrouillé : même une réaction ne passe pas.
+    if (isCutOff(rightsIn(client.data.conversation, client.data.user.id))) {
       return;
     }
 

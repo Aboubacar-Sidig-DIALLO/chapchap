@@ -45,6 +45,8 @@ export interface Conversation {
   friendId?: string;
   /** Groupe concerné (conversation `group`). */
   groupId?: string;
+  /** Groupe verrouillé par son propriétaire : plus rien n'y passe. */
+  isLocked?: boolean;
 }
 
 /** Même clé pour les deux amis, quel que soit celui qui ouvre la conversation. */
@@ -99,6 +101,7 @@ const GROUP_PERMISSIONS_SELECT = {
   membersCanWrite: true,
   membersCanSendVoice: true,
   membersCanCall: true,
+  lockedAt: true,
 } as const;
 
 const MEMBER_RIGHTS_SELECT = {
@@ -111,6 +114,7 @@ const MEMBER_RIGHTS_SELECT = {
 
 type GroupRow = Parameters<typeof groupPermissions>[0] & {
   ownerId: string | null;
+  lockedAt: Date | null;
 };
 type MemberRow = Parameters<typeof memberPermissions>[0] &
   Parameters<typeof roleOf>[1];
@@ -121,6 +125,7 @@ function memberRights(group: GroupRow, member: MemberRow) {
     roleOf(group.ownerId, member),
     groupPermissions(group),
     memberPermissions(member),
+    group.lockedAt !== null,
   );
 }
 
@@ -208,6 +213,7 @@ export class ConversationAccessService {
       rightsByUser,
       rolesByUser,
       groupId,
+      isLocked: group.lockedAt !== null,
     };
   }
 

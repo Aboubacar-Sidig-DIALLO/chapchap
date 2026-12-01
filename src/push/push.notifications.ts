@@ -191,6 +191,16 @@ export function socialNotification(
         title: notice.group.name,
         body: 'Votre demande est acceptée : vous faites partie du groupe',
       };
+    case 'group-locked':
+      return {
+        ...base,
+        tag: `social:group-locked:${notice.group.id}`,
+        url: FRONT_ROUTES.group(notice.group.id),
+        title: notice.group.name,
+        body: notice.locked
+          ? `${notice.user.name} a verrouillé le groupe pour le moment`
+          : `${notice.user.name} a déverrouillé le groupe : il revit normalement`,
+      };
     case 'group-deleted':
       return {
         ...base,

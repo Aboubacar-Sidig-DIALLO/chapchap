@@ -93,7 +93,9 @@ export type Restriction =
   /** Entre amis : je l'ai bloqué. */
   | 'blocking'
   /** Entre amis : il m'a bloqué. */
-  | 'blocked';
+  | 'blocked'
+  /** Groupe verrouillé par son propriétaire : plus rien n'y passe, pour personne. */
+  | 'locked';
 
 /** Qui a bloqué l'autre, entre deux amis : moi (`by-me`), ou lui. */
 export type Blocking = 'by-me' | 'by-them';
@@ -160,6 +162,11 @@ export interface GroupSummary {
   /** Invités qui n'ont pas encore répondu, du plus ancien au plus récent. */
   pendingInvitations: PendingGroupInvitation[];
   visibility: GroupVisibility;
+  /**
+   * Verrouillé par son propriétaire (date ISO 8601) : introuvable, fermé aux
+   * arrivées, et plus rien ne s'y dit jusqu'au déverrouillage ; `null` sinon.
+   */
+  lockedAt: string | null;
   /**
    * Demandes pour rejoindre le groupe, de la plus ancienne à la plus récente :
    * seuls le propriétaire et les administrateurs les voient (vide sinon).
@@ -231,6 +238,13 @@ export type SocialNotice =
       type: 'group-join-accepted';
       user: PublicUser;
       group: { id: string; name: string };
+    }
+  /** `user`, son propriétaire, a verrouillé (`locked`) ou déverrouillé ce groupe. */
+  | {
+      type: 'group-locked';
+      user: PublicUser;
+      group: { id: string; name: string };
+      locked: boolean;
     }
   /** `user`, son propriétaire, a supprimé ce groupe : vous n'en faites plus partie. */
   | {

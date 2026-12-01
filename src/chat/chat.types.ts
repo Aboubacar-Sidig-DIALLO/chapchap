@@ -7,6 +7,7 @@ import type { AuthSocketData } from '../auth/socket-auth';
 import type { Conversation } from '../social/conversation-access.service';
 import type {
   ConversationRights,
+  GroupRole,
   PresenceChange,
 } from '../social/social.types';
 import type {
@@ -233,6 +234,8 @@ export interface ConversationInfo {
   photoUrl: string | null;
   /** Ce que l'utilisateur peut y faire (écrire, parler, appeler, modérer). */
   rights: ConversationRights;
+  /** Son rôle (entre amis : `member`) : le propriétaire peut déverrouiller le groupe d'ici. */
+  role: GroupRole;
 }
 
 /** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */

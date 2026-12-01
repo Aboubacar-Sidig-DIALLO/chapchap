@@ -74,6 +74,13 @@ export const groupVisibilitySchema = z.object({
 
 export type GroupVisibilityInput = z.infer<typeof groupVisibilitySchema>;
 
+/** Verrouiller (`true`) ou déverrouiller le groupe. */
+export const groupLockSchema = z.object({
+  locked: z.boolean({ error: 'Indiquez s’il faut verrouiller le groupe' }),
+});
+
+export type GroupLockInput = z.infer<typeof groupLockSchema>;
+
 /** Rôle d'un membre, ou ses restrictions personnelles (au moins l'un des deux). */
 export const updateGroupMemberSchema = z
   .object({

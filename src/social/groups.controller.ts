@@ -31,6 +31,8 @@ import {
   groupPermissionsSchema,
   type GroupVisibilityInput,
   groupVisibilitySchema,
+  type GroupLockInput,
+  groupLockSchema,
   idSchema,
   type InviteToGroupInput,
   inviteToGroupSchema,
@@ -148,6 +150,39 @@ export class GroupsController {
       );
     this.notifyMembers(group);
     this.socialGateway.notifyChange(droppedRequesterIds);
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/lock` : verrouille ou déverrouille le groupe
+   * (propriétaire). Les membres en sont prévenus ; leurs conversations
+   * ouvertes se figent ou se rouvrent aussitôt, et un appel en cours s'arrête.
+   */
+  @Put(':groupId/lock')
+  async setLocked(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(groupLockSchema)) body: GroupLockInput,
+  ): Promise<GroupSummary> {
+    const me = session.user.id;
+    const { group, changed } = await this.groupsService.setLocked(
+      me,
+      groupId,
+      body.locked,
+    );
+    if (changed) {
+      const others = group.members
+        .map((member) => member.id)
+        .filter((id) => id !== me);
+      this.socialGateway.notifyChange(others, {
+        type: 'group-locked',
+        user: toPublicUser(session.user),
+        group: { id: group.id, name: group.name },
+        locked: body.locked,
+      });
+      this.socialGateway.notifyChange([me]);
+      this.socialEvents.groupUpdated(group.id);
+    }
     return group;
   }
 

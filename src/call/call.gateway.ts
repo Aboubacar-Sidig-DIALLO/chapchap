@@ -505,7 +505,10 @@ export class CallGateway
   private async followGroup(groupId: string) {
     if (!this.callService.find(groupKey(groupId))) return;
     const conversation = await this.conversationAccess.group(groupId);
-    if (conversation) this.coordinator.updateConversation(conversation);
+    if (!conversation) return;
+    // Verrouillé : plus rien ne s'y dit, l'appel en cours s'arrête pour tous.
+    if (conversation.isLocked) this.coordinator.endCall(conversation.key);
+    else this.coordinator.updateConversation(conversation);
   }
 
   /**

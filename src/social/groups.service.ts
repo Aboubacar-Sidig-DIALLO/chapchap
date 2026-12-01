@@ -16,6 +16,7 @@ import { GroupPhotosService } from './group-photos.service';
 import {
   ALL_ALLOWED,
   canInvite,
+  GROUP_LOCKED,
   confirmsGroupName,
   groupPermissions,
   memberPermissions,
@@ -80,6 +81,12 @@ export interface GroupInvited {
 export interface VisibilityChange {
   group: GroupSummary;
   droppedRequesterIds: string[];
+}
+
+/** Le groupe vient d'être verrouillé ou déverrouillé (`changed: false` : il l'était déjà). */
+export interface LockChange {
+  group: GroupSummary;
+  changed: boolean;
 }
 
 /** Un groupe qui vient d'être supprimé, et ceux qui en étaient membres. */
@@ -278,6 +285,27 @@ export class GroupsService {
   }
 
   /**
+   * Verrouille le groupe (propriétaire) : introuvable, fermé aux arrivées, et
+   * plus rien ne s'y dit, pour personne, jusqu'à ce qu'il le déverrouille ;
+   * il retrouve alors sa visibilité et ses réglages d'avant.
+   */
+  async setLocked(
+    userId: string,
+    groupId: string,
+    locked: boolean,
+  ): Promise<LockChange> {
+    const group = await this.require(this.prisma, userId, groupId, 'owner');
+    const changed = (group.lockedAt !== null) !== locked;
+    if (changed) {
+      await this.prisma.group.update({
+        where: { id: groupId },
+        data: { lockedAt: locked ? new Date() : null },
+      });
+    }
+    return { group: await this.get(userId, groupId), changed };
+  }
+
+  /**
    * Remplace la photo du groupe (`bytes`), ou la retire (`null`).
    * Propriétaire ; l'ancienne photo est supprimée du disque.
    */
@@ -318,7 +346,7 @@ export class GroupsService {
     const friendIds = await this.validFriendIds(userId, memberIds);
 
     const invitedIds = await this.prisma.$transaction(async (tx) => {
-      await this.require(tx, userId, groupId, 'manager');
+      assertUnlocked(await this.require(tx, userId, groupId, 'manager'));
       const currentIds = new Set(await memberIdsOf(tx, groupId));
       const newIds = friendIds.filter((id) => !currentIds.has(id));
       if (newIds.length === 0) {
@@ -385,7 +413,7 @@ export class GroupsService {
     userId: string,
   ): Promise<{ joined: boolean; memberIds: string[] }> {
     return this.prisma.$transaction(async (tx) => {
-      await this.require(tx, inviterId, groupId, 'manager');
+      assertUnlocked(await this.require(tx, inviterId, groupId, 'manager'));
       const memberIds = await memberIdsOf(tx, groupId);
       if (memberIds.includes(userId)) return { joined: false, memberIds };
       if (memberIds.length >= GROUP_MAX_MEMBERS) {
@@ -598,6 +626,7 @@ export class GroupsService {
           createdAt: invitation.createdAt.toISOString(),
         })),
       visibility: group.isPublic ? 'public' : 'private',
+      lockedAt: group.lockedAt?.toISOString() ?? null,
       joinRequests: isManager
         ? group.joinRequests.map((request) => ({
             user: request.user,
@@ -627,7 +656,9 @@ export async function requireRole(
     select: {
       userId: true,
       role: true,
-      group: { select: { name: true, ownerId: true, photo: true } },
+      group: {
+        select: { name: true, ownerId: true, photo: true, lockedAt: true },
+      },
     },
   });
   if (!member) throw new NotFoundException(NOT_FOUND);
@@ -638,6 +669,11 @@ export async function requireRole(
     throw new ForbiddenException(error);
   }
   return member.group;
+}
+
+/** Groupe verrouillé : personne n'y entre (invitation, lien, demande) tant qu'il l'est. */
+export function assertUnlocked(group: { lockedAt: Date | null }) {
+  if (group.lockedAt) throw new ForbiddenException(GROUP_LOCKED);
 }
 
 /** Entré dans le groupe : sa demande et son invitation en attente s'effacent. */

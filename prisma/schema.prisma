@@ -200,6 +200,11 @@ model Group {
   /// Privé, au choix du propriétaire : introuvable, on n'y entre que sur invitation.
   isPublic Boolean @default(true)
 
+  /// Verrouillé par son propriétaire (depuis quand) : introuvable, personne n'y entre, et
+  /// plus rien ne s'y dit (messages, vocaux, appels…), lui compris, jusqu'au déverrouillage.
+  /// `null` : le groupe vit normalement. Sa visibilité est gardée pour après.
+  lockedAt DateTime?
+
   /// Ce que les simples membres peuvent faire (propriétaire et administrateurs : toujours tout).
   membersCanWrite     Boolean @default(true)
   membersCanSendVoice Boolean @default(true)

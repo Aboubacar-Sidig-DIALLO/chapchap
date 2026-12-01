@@ -8,6 +8,7 @@ import type { PrismaClient } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
 import { canInvite, roleOf } from './group-rights';
 import {
+  assertUnlocked,
   clearPendingEntry,
   type Db,
   memberIdsOf,
@@ -64,7 +65,9 @@ export class GroupJoinRequestsService {
   async search(userId: string, query: string): Promise<GroupSearchResult[]> {
     const groups = await this.prisma.group.findMany({
       where: {
+        // Verrouillé : introuvable, comme un groupe privé.
         isPublic: true,
+        lockedAt: null,
         name: { contains: escapeLike(query), mode: 'insensitive' },
       },
       select: {
@@ -109,6 +112,7 @@ export class GroupJoinRequestsService {
           id: true,
           name: true,
           isPublic: true,
+          lockedAt: true,
           ownerId: true,
           members: { select: { userId: true, role: true } },
           invitations: {
@@ -117,7 +121,9 @@ export class GroupJoinRequestsService {
           },
         },
       });
-      if (!group?.isPublic) throw new NotFoundException(NOT_FOUND);
+      if (!group?.isPublic || group.lockedAt) {
+        throw new NotFoundException(NOT_FOUND);
+      }
       const ref = { id: group.id, name: group.name };
       const memberIds = group.members.map((member) => member.userId);
       if (memberIds.includes(userId)) {
@@ -176,7 +182,10 @@ export class GroupJoinRequestsService {
     userId: string,
   ): Promise<HandledRequest> {
     return this.prisma.$transaction(async (tx) => {
-      const { name } = await requireRole(tx, managerId, groupId, 'manager');
+      const group = await requireRole(tx, managerId, groupId, 'manager');
+      // Verrouillé : la demande attend le déverrouillage.
+      assertUnlocked(group);
+      const { name } = group;
       const request = await tx.groupJoinRequest.findUnique({
         where: { groupId_userId: { groupId, userId } },
         select: { userId: true },
