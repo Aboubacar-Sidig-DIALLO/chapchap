@@ -229,8 +229,9 @@ export class GroupsController {
   }
 
   /**
-   * `POST /groups/:groupId/invitations` : invite des amis dans le groupe
-   * (propriétaire ou administrateur). Ils y entreront en acceptant.
+   * `POST /groups/:groupId/invitations` : invite des personnes dans le
+   * groupe, amies ou non (propriétaire ou administrateur). Elles y entreront
+   * en acceptant ; qui avait demandé à le rejoindre y entre aussitôt.
    */
   @Post(':groupId/invitations')
   async invite(
@@ -244,11 +245,21 @@ export class GroupsController {
       body.memberIds,
     );
     this.announceInvitations(session, invited);
-    // Les membres voient les invitations en attente dans la fiche du groupe.
+    const { group, joinedIds } = invited;
+    // Ils avaient demandé à entrer : c'est fait, ils l'apprennent.
+    this.socialGateway.notifyChange(joinedIds, {
+      type: 'group-join-accepted',
+      user: toPublicUser(session.user),
+      group: { id: group.id, name: group.name },
+    });
+    // Les membres voient les invitations en attente (et les arrivants) dans la fiche.
     this.socialGateway.notifyChange(
-      invited.group.members.map((member) => member.id),
+      group.members
+        .map((member) => member.id)
+        .filter((id) => !joinedIds.includes(id)),
     );
-    return invited.group;
+    if (joinedIds.length > 0) this.socialEvents.groupUpdated(group.id);
+    return group;
   }
 
   /**

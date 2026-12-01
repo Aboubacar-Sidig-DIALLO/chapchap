@@ -71,10 +71,12 @@ type GroupWithMembers = Prisma.GroupGetPayload<{
   include: typeof GROUP_INCLUDE;
 }>;
 
-/** Un groupe et ceux qu'on vient d'y inviter, à prévenir. */
+/** Un groupe, ceux qu'on vient d'y inviter et ceux qui y sont entrés d'emblée, à prévenir. */
 export interface GroupInvited {
   group: GroupSummary;
   invitedIds: string[];
+  /** Ils avaient demandé à le rejoindre : les deux côtés ont dit oui, ils sont membres. */
+  joinedIds: string[];
 }
 
 /** Visibilité changée, et ceux dont la demande a été effacée (le groupe est devenu privé). */
@@ -125,8 +127,9 @@ const REQUIRED_ROLE = {
  * successeur ; le dernier à partir supprime le groupe. Le propriétaire peut
  * aussi le supprimer pour tous, en en recopiant le nom.
  *
- * Nul n'entre dans un groupe sans l'avoir choisi : ses amis y sont invités
- * (voir `GroupInvitationsService`), ou il suit un lien d'invitation.
+ * Nul n'entre dans un groupe sans l'avoir choisi : il y est invité, ami ou
+ * non (voir `GroupInvitationsService`), il suit un lien d'invitation, ou sa
+ * demande pour rejoindre un groupe public est acceptée.
  */
 @Injectable()
 export class GroupsService {
@@ -233,7 +236,11 @@ export class GroupsService {
       },
       include: GROUP_INCLUDE,
     });
-    return { group: this.toSummary(group, userId), invitedIds: friendIds };
+    return {
+      group: this.toSummary(group, userId),
+      invitedIds: friendIds,
+      joinedIds: [],
+    };
   }
 
   /** Renomme le groupe (propriétaire). */
@@ -334,44 +341,68 @@ export class GroupsService {
   }
 
   /**
-   * Invite au groupe des amis de celui qui invite (propriétaire ou
-   * administrateur). Inviter à nouveau quelqu'un qui n'a pas encore répondu
-   * renouvelle son invitation, au nom du nouvel auteur.
+   * Invite des personnes au groupe (propriétaire ou administrateur), amies
+   * ou non : elles n'y entrent qu'en acceptant. Qui avait déjà demandé à le
+   * rejoindre y entre aussitôt, son accord étant acquis. Inviter à nouveau
+   * quelqu'un qui n'a pas encore répondu renouvelle son invitation, au nom
+   * du nouvel auteur.
    */
   async invite(
     userId: string,
     groupId: string,
     memberIds: string[],
   ): Promise<GroupInvited> {
-    const friendIds = await this.validFriendIds(userId, memberIds);
+    const inviteeIds = await this.validInviteeIds(userId, memberIds);
 
-    const invitedIds = await this.prisma.$transaction(async (tx) => {
-      assertUnlocked(await this.require(tx, userId, groupId, 'manager'));
-      const currentIds = new Set(await memberIdsOf(tx, groupId));
-      const newIds = friendIds.filter((id) => !currentIds.has(id));
-      if (newIds.length === 0) {
-        throw new BadRequestException('Ces amis font déjà partie du groupe');
-      }
-      // Les invitations en attente réservent leur place.
-      const otherPending = await tx.groupInvitation.count({
-        where: { groupId, inviteeId: { notIn: newIds } },
-      });
-      if (currentIds.size + otherPending + newIds.length > GROUP_MAX_MEMBERS) {
-        throw new BadRequestException(
-          `Un groupe compte au plus ${GROUP_MAX_MEMBERS} membres, invitations en attente comprises`,
-        );
-      }
-      for (const inviteeId of newIds) {
-        await tx.groupInvitation.upsert({
-          where: { groupId_inviteeId: { groupId, inviteeId } },
-          create: { groupId, inviteeId, inviterId: userId },
-          update: { inviterId: userId, createdAt: new Date() },
+    const { invitedIds, joinedIds } = await this.prisma.$transaction(
+      async (tx) => {
+        assertUnlocked(await this.require(tx, userId, groupId, 'manager'));
+        const currentIds = new Set(await memberIdsOf(tx, groupId));
+        const newIds = inviteeIds.filter((id) => !currentIds.has(id));
+        if (newIds.length === 0) {
+          throw new BadRequestException(
+            'Ces personnes font déjà partie du groupe',
+          );
+        }
+        // Les invitations en attente réservent leur place.
+        const otherPending = await tx.groupInvitation.count({
+          where: { groupId, inviteeId: { notIn: newIds } },
         });
-      }
-      return newIds;
-    });
+        if (
+          currentIds.size + otherPending + newIds.length >
+          GROUP_MAX_MEMBERS
+        ) {
+          throw new BadRequestException(
+            `Un groupe compte au plus ${GROUP_MAX_MEMBERS} membres, invitations en attente comprises`,
+          );
+        }
+        const requests = await tx.groupJoinRequest.findMany({
+          where: { groupId, userId: { in: newIds } },
+          select: { userId: true },
+        });
+        const requesterIds = new Set(requests.map((request) => request.userId));
+        for (const inviteeId of newIds) {
+          if (requesterIds.has(inviteeId)) {
+            await tx.groupMember.create({
+              data: { groupId, userId: inviteeId },
+            });
+            await clearPendingEntry(tx, groupId, inviteeId);
+            continue;
+          }
+          await tx.groupInvitation.upsert({
+            where: { groupId_inviteeId: { groupId, inviteeId } },
+            create: { groupId, inviteeId, inviterId: userId },
+            update: { inviterId: userId, createdAt: new Date() },
+          });
+        }
+        return {
+          invitedIds: newIds.filter((id) => !requesterIds.has(id)),
+          joinedIds: [...requesterIds],
+        };
+      },
+    );
 
-    return { group: await this.get(userId, groupId), invitedIds };
+    return { group: await this.get(userId, groupId), invitedIds, joinedIds };
   }
 
   /**
@@ -585,6 +616,26 @@ export class GroupsService {
     required: RequiredRole,
   ) {
     return requireRole(db, userId, groupId, required);
+  }
+
+  /**
+   * Personnes à inviter dans un groupe, amies ou non : des comptes qui
+   * existent, sans doublon ni `userId` lui-même.
+   */
+  private async validInviteeIds(userId: string, memberIds: string[]) {
+    const inviteeIds = [...new Set(memberIds)].filter((id) => id !== userId);
+    if (inviteeIds.length === 0) {
+      throw new BadRequestException('Choisissez au moins une personne');
+    }
+    const count = await this.prisma.user.count({
+      where: { id: { in: inviteeIds } },
+    });
+    if (count !== inviteeIds.length) {
+      throw new BadRequestException(
+        'Certaines de ces personnes n’ont plus de compte',
+      );
+    }
+    return inviteeIds;
   }
 
   /** Amis de `userId` à mettre dans un groupe (sans doublon ni lui-même). */
