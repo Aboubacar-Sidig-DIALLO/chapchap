@@ -79,10 +79,13 @@ export interface CallServerEvents {
   /** `by` a réactivé votre micro : il est de nouveau ouvert, et à vous. */
   'call:unmuted': (event: CallModeration) => void;
   /**
-   * `by` vous a retiré de l'appel : vous n'y revenez pas tant qu'il dure.
+   * `by` vous a retiré de l'appel : vous n'y revenez pas de vous-même tant
+   * qu'il dure (le propriétaire ou un administrateur peut vous y rajouter).
    * Un invité perd aussi sa connexion.
    */
   'call:removed': (event: CallModeration) => void;
+  /** `by` vous a rajouté au direct dont vous aviez été retiré : vous pouvez le rejoindre. */
+  'call:readmitted': (event: CallModeration) => void;
 }
 
 /** Qui, parmi le propriétaire et les administrateurs, a agi sur vous pendant l'appel. */

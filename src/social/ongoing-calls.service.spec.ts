@@ -31,9 +31,10 @@ describe('OngoingCallsService', () => {
   it('annonce le début d’un appel avec celui qui le lance', () => {
     service.update(group, [ana], START);
 
-    expect(service.get(group.key)).toEqual({
+    expect(service.viewFor(group.key, 'bob')).toEqual({
       startedAt: START,
       participants: [{ id: 'ana', name: 'Ana', image: null }],
+      removedBy: null,
     });
     expect(updates).toHaveLength(1);
     expect(updates[0].startedBy?.id).toBe('ana');
@@ -45,10 +46,9 @@ describe('OngoingCallsService', () => {
 
     expect(updates).toHaveLength(2);
     expect(updates[1].startedBy).toBeNull();
-    expect(updates[1].call?.participants.map((user) => user.id)).toEqual([
-      'ana',
-      'bob',
-    ]);
+    expect(
+      updates[1].call?.view('cleo').participants.map((user) => user.id),
+    ).toEqual(['ana', 'bob']);
   });
 
   it('ignore ce qui ne change pas les personnes présentes (micro, second onglet)', () => {
@@ -64,7 +64,7 @@ describe('OngoingCallsService', () => {
     service.update(group, [], START);
     service.update(group, [], null);
 
-    expect(service.get(group.key)).toBeNull();
+    expect(service.viewFor(group.key, 'ana')).toBeNull();
     expect(updates).toHaveLength(2);
     expect(updates[1].call).toBeNull();
   });
@@ -84,5 +84,23 @@ describe('OngoingCallsService', () => {
     expect(invitations).toEqual([
       { conversation: group, userIds: ['bob'], by },
     ]);
+  });
+
+  it('dit à la seule personne retirée qui l’a retirée, et signale son rajout', () => {
+    service.update(group, [ana, bob], START);
+    service.update(group, [ana], START, new Map([['bob', ana]]));
+
+    const removed = updates[1].call;
+    expect(removed?.view('bob').removedBy).toEqual({
+      id: 'ana',
+      name: 'Ana',
+      image: null,
+    });
+    expect(removed?.view('cleo').removedBy).toBeNull();
+
+    // Rajoutée (plus de retrait), sans autre changement : c'est annoncé.
+    service.update(group, [ana], START);
+    expect(updates).toHaveLength(3);
+    expect(service.viewFor(group.key, 'bob')?.removedBy).toBeNull();
   });
 });

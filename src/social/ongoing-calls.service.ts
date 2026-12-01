@@ -4,10 +4,17 @@ import type { Conversation } from './conversation-access.service';
 import type { OngoingCall, PublicUser } from './social.types';
 import { toPublicUser } from './social.utils';
 
+/** L'appel tel que le serveur le garde ; chacun en reçoit sa propre vue (`removedBy`). */
+type StoredCall = Omit<OngoingCall, 'removedBy'> & {
+  /** Retirés par le propriétaire ou un administrateur, et par qui. */
+  removals: ReadonlyMap<string, PublicUser>;
+};
+
 /** Un appel commence, change de participants ou prend fin (`call: null`). */
 export interface OngoingCallUpdate {
   conversation: Conversation;
-  call: OngoingCall | null;
+  /** L'appel en cours, tel que chaque membre le voit : `call?.view(userId)`. */
+  call: { view: (userId: string) => OngoingCall } | null;
   /** Celui qui vient de lancer l'appel ; `null` si l'appel existait déjà. */
   startedBy: PublicUser | null;
 }
@@ -32,115 +39,16 @@ export interface CallDecline {
  * sonner les membres quand un appel commence.
  *
  * Le module d'appel le tient à jour ; l'accueil le lit et relaie ses
- * changements (`changesimport { Injectable } from '@nestjs/common';
-import { Subject } from 'rxjs';
-import type { Conversation } from './conversation-access.service';
-import type { OngoingCall, PublicUser } from './social.types';
-import { toPublicUser } from './social.utils';
-
-/** Un appel commence, change de participants ou prend fin (`call: null`). */
-export interface OngoingCallUpdate {
-  conversation: Conversation;
-  call: OngoingCall | null;
-  /** Celui qui vient de lancer l'appel ; `null` si l'appel existait déjà. */
-  startedBy: PublicUser | null;
-}
-
-/** Le propriétaire ou un administrateur fait sonner des membres pour le direct en cours. */
-export interface CallInvitation {
-  conversation: Conversation;
-  userIds: string[];
-  by: PublicUser;
-}
-
-/** Refus d'un appel entre amis, demandé depuis l'accueil. */
-export interface CallDecline {
-  /** Conversation privée de celui qui refuse (clé calculée par le serveur). */
-  conversationKey: string;
-  userId: string;
-}
-
-/**
- * Appels en cours dans les conversations privées et de groupe, en mémoire :
- * de quoi les montrer sur l'accueil sans entrer dans la conversation, et faire
- * sonner les membres quand un appel commence.
- *
- * Le module d'appel le tient à jour ; l'accueil le lit et relaie ses
-) et ses invitations (`invitationsimport { Injectable } from '@nestjs/common';
-import { Subject } from 'rxjs';
-import type { Conversation } from './conversation-access.service';
-import type { OngoingCall, PublicUser } from './social.types';
-import { toPublicUser } from './social.utils';
-
-/** Un appel commence, change de participants ou prend fin (`call: null`). */
-export interface OngoingCallUpdate {
-  conversation: Conversation;
-  call: OngoingCall | null;
-  /** Celui qui vient de lancer l'appel ; `null` si l'appel existait déjà. */
-  startedBy: PublicUser | null;
-}
-
-/** Le propriétaire ou un administrateur fait sonner des membres pour le direct en cours. */
-export interface CallInvitation {
-  conversation: Conversation;
-  userIds: string[];
-  by: PublicUser;
-}
-
-/** Refus d'un appel entre amis, demandé depuis l'accueil. */
-export interface CallDecline {
-  /** Conversation privée de celui qui refuse (clé calculée par le serveur). */
-  conversationKey: string;
-  userId: string;
-}
-
-/**
- * Appels en cours dans les conversations privées et de groupe, en mémoire :
- * de quoi les montrer sur l'accueil sans entrer dans la conversation, et faire
- * sonner les membres quand un appel commence.
- *
- * Le module d'appel le tient à jour ; l'accueil le lit et relaie ses
-). Dans l'autre
- * sens, l'accueil lui transmet les refus d'appel (`declinesimport { Injectable } from '@nestjs/common';
-import { Subject } from 'rxjs';
-import type { Conversation } from './conversation-access.service';
-import type { OngoingCall, PublicUser } from './social.types';
-import { toPublicUser } from './social.utils';
-
-/** Un appel commence, change de participants ou prend fin (`call: null`). */
-export interface OngoingCallUpdate {
-  conversation: Conversation;
-  call: OngoingCall | null;
-  /** Celui qui vient de lancer l'appel ; `null` si l'appel existait déjà. */
-  startedBy: PublicUser | null;
-}
-
-/** Le propriétaire ou un administrateur fait sonner des membres pour le direct en cours. */
-export interface CallInvitation {
-  conversation: Conversation;
-  userIds: string[];
-  by: PublicUser;
-}
-
-/** Refus d'un appel entre amis, demandé depuis l'accueil. */
-export interface CallDecline {
-  /** Conversation privée de celui qui refuse (clé calculée par le serveur). */
-  conversationKey: string;
-  userId: string;
-}
-
-/**
- * Appels en cours dans les conversations privées et de groupe, en mémoire :
- * de quoi les montrer sur l'accueil sans entrer dans la conversation, et faire
- * sonner les membres quand un appel commence.
- *
- * Le module d'appel le tient à jour ; l'accueil le lit et relaie ses
-), que le module
+ * changements (`changes$`) et ses invitations (`invitations$`). Dans l'autre
+ * sens, l'accueil lui transmet les refus d'appel (`declines$`), que le module
  * d'appel applique.
+ *
+ * Chacun voit l'appel à sa façon : qui en a été retiré le sait (`removedBy`),
+ * et rien ne lui propose d'y entrer.
  */
 @Injectable()
 export class OngoingCallsService {
-  private readonly calls = new Map<string, OngoingCall>();
+  private readonly calls = new Map<string, StoredCall>();
   readonly changes$ = new Subject<OngoingCallUpdate>();
   readonly declines$ = new Subject<CallDecline>();
   readonly invitations$ = new Subject<CallInvitation>();
@@ -159,20 +67,23 @@ export class OngoingCallsService {
     }
   }
 
-  /** L'appel en cours dans la conversation `key`, s'il y en a un. */
-  get(key: string): OngoingCall | null {
-    return this.calls.get(key) ?? null;
+  /** L'appel en cours dans la conversation `key`, tel que `userId` le voit ; `null` sans appel. */
+  viewFor(key: string, userId: string): OngoingCall | null {
+    const call = this.calls.get(key);
+    return call ? toView(call, userId) : null;
   }
 
   /**
    * Enregistre les participants actuels de l'appel d'une conversation (liste
-   * vide : l'appel est terminé). Ne signale que les vrais changements : un
-   * micro coupé ou un deuxième onglet de la même personne ne changent rien ici.
+   * vide : l'appel est terminé), et ceux qui en ont été retirés. Ne signale
+   * que les vrais changements : un micro coupé ou un deuxième onglet de la
+   * même personne ne changent rien ici.
    */
   update(
     conversation: Conversation,
     participants: { id: string; name: string }[],
     startedAt: string | null,
+    removedBy: ReadonlyMap<string, { id: string; name: string }> = new Map(),
   ) {
     const previous = this.calls.get(conversation.key);
     const users = uniqueById(participants).map(toPublicUser);
@@ -184,16 +95,32 @@ export class OngoingCallsService {
       return;
     }
 
-    if (previous && sameUsers(previous.participants, users)) return;
+    const removals = new Map(
+      [...removedBy].map(([userId, by]) => [userId, toPublicUser(by)]),
+    );
+    if (
+      previous &&
+      sameUsers(previous.participants, users) &&
+      sameKeys(previous.removals, removals)
+    ) {
+      return;
+    }
 
-    const call: OngoingCall = { startedAt, participants: users };
+    const call: StoredCall = { startedAt, participants: users, removals };
     this.calls.set(conversation.key, call);
     this.changes$.next({
       conversation,
-      call,
+      call: { view: (userId) => toView(call, userId) },
       startedBy: previous ? null : users[0],
     });
   }
+}
+
+function toView(
+  { startedAt, participants, removals }: StoredCall,
+  userId: string,
+): OngoingCall {
+  return { startedAt, participants, removedBy: removals.get(userId) ?? null };
 }
 
 function uniqueById<T extends { id: string }>(items: T[]): T[] {
@@ -204,4 +131,11 @@ function sameUsers(a: PublicUser[], b: PublicUser[]) {
   return (
     a.length === b.length && a.every((user, index) => user.id === b[index].id)
   );
+}
+
+function sameKeys(
+  a: ReadonlyMap<string, unknown>,
+  b: ReadonlyMap<string, unknown>,
+) {
+  return a.size === b.size && [...a.keys()].every((key) => b.has(key));
 }

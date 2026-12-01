@@ -30,14 +30,17 @@ interface CallHistory {
  * Entre amis, c'est un appel à deux : l'un appelle, l'autre répond ou refuse,
  * et il prend fin dès que l'un des deux raccroche. En groupe, c'est un direct
  * ouvert : chacun entre et sort quand il veut, le dernier à partir le clôt.
- * Le propriétaire et les administrateurs peuvent en retirer quelqu'un, qui
- * n'y revient pas tant qu'il dure.
+ * Le propriétaire et les administrateurs peuvent en retirer quelqu'un : il
+ * n'y revient pas de lui-même tant qu'il dure, mais eux peuvent l'y rajouter.
  */
 export class CallRoom {
   private readonly participants = new Map<string, StoredParticipant>();
   private history: CallHistory | null = null;
-  /** Retirés par un propriétaire ou administrateur : pas de retour avant la fin de l'appel. */
-  private readonly removedUserIds = new Set<string>();
+  /**
+   * Retirés par un propriétaire ou administrateur : pas de retour de leur
+   * propre chef, jusqu'à la fin de l'appel ou à ce que l'un d'eux les rajoute.
+   */
+  private readonly removedBy = new Map<string, ChatUser>();
   /**
    * Micros coupés par un propriétaire ou administrateur, par utilisateur (et
    * qui l'a fait) : ils le restent, même en revenant ou d'un autre onglet,
@@ -153,11 +156,11 @@ export class CallRoom {
     return this.participants.delete(peerId);
   }
 
-  /** Retire le participant, et l'empêche de revenir tant que l'appel dure. */
-  remove(peerId: string): boolean {
+  /** Retire le participant (`by` : qui l'a fait), et l'empêche de revenir de lui-même. */
+  remove(peerId: string, by: ChatUser): boolean {
     const participant = this.participants.get(peerId);
     if (!participant) return false;
-    this.removedUserIds.add(participant.user.id);
+    this.removedBy.set(participant.user.id, by);
     return this.leave(peerId);
   }
 
@@ -180,16 +183,23 @@ export class CallRoom {
   }
 
   /**
-   * Peut-on faire sonner `userId` pour cet appel ? Pas s'il y est déjà, s'il
-   * en a été retiré, ou s'il vient de sonner.
+   * Peut-on faire sonner `userId` pour cet appel ? Pas s'il y est déjà, ni
+   * s'il vient de sonner. Retiré, il peut l'être : c'est ainsi qu'on le rajoute.
    */
   canRing(userId: string, now = Date.now()): boolean {
     const rungAt = this.rungAt.get(userId);
     return (
       !this.hasUser(userId) &&
-      !this.isRemoved(userId) &&
       (rungAt === undefined || now - rungAt >= RING_AGAIN_AFTER_MS)
     );
+  }
+
+  /**
+   * Le propriétaire ou un administrateur rajoute ces personnes : leur retrait
+   * est levé. Renvoie celles qui étaient retirées.
+   */
+  readmit(userIds: string[]): string[] {
+    return userIds.filter((userId) => this.removedBy.delete(userId));
   }
 
   markRung(userIds: string[], now = Date.now()) {
@@ -198,7 +208,17 @@ export class CallRoom {
 
   /** A-t-il été retiré de cet appel ? */
   isRemoved(userId: string): boolean {
-    return this.removedUserIds.has(userId);
+    return this.removedBy.has(userId);
+  }
+
+  /** Qui a retiré `userId` de cet appel, s'il l'a été. */
+  removerOf(userId: string): ChatUser | null {
+    return this.removedBy.get(userId) ?? null;
+  }
+
+  /** Les personnes retirées de cet appel, et qui l'a fait. */
+  removals(): ReadonlyMap<string, ChatUser> {
+    return this.removedBy;
   }
 
   /** Fin de l'appel pour tous : retire chacun et retourne ceux qui y étaient encore. */
@@ -254,7 +274,7 @@ export class CallRoom {
     const { startedAt, answeredAt, users, hadVideo, declined } = this.history;
     this.history = null;
     // Un nouvel appel repart de zéro : chacun peut y entrer.
-    this.removedUserIds.clear();
+    this.removedBy.clear();
     this.micLocks.clear();
     this.rungAt.clear();
     const endedAt = new Date().toISOString();

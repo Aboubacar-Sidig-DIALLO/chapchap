@@ -136,7 +136,7 @@ export class FriendsService {
             online,
             lastSeenAt: online ? null : (lastSeenAt?.toISOString() ?? null),
           },
-          call: this.ongoingCalls.get(directKey(userId, other.id)),
+          call: this.ongoingCalls.viewFor(directKey(userId, other.id), userId),
         });
       } else if (relation === 'incoming') overview.incoming.push(other);
       else overview.outgoing.push(other);

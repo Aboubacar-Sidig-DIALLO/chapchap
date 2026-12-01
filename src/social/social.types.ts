@@ -37,6 +37,12 @@ export interface OngoingCall {
   startedAt: string;
   /** Qui y est en ce moment, par ordre d'arrivée (chacun une seule fois). */
   participants: PublicUser[];
+  /**
+   * Vu par vous : le propriétaire ou l'administrateur qui vous en a retiré.
+   * Vous ne pouvez pas le rejoindre de vous-même tant que l'un d'eux ne vous
+   * y rajoute pas. `null` : rien ne vous en empêche.
+   */
+  removedBy: PublicUser | null;
 }
 
 /** Un ami, avec sa présence (visible de ses seuls amis). */

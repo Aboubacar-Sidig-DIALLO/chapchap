@@ -31,19 +31,29 @@ function setup() {
     newMessage: jest.fn(),
     muted: jest.fn(),
     unmuted: jest.fn(),
+    readmitted: jest.fn(),
     removed: jest.fn(),
   };
+  const ongoingCalls = new OngoingCallsService();
   const coordinator = new CallCoordinator(
     callService,
     chatService,
-    new OngoingCallsService(),
+    ongoingCalls,
     transport as unknown as CallTransport,
   );
   const ended: string[] = [];
   coordinator.ended$.subscribe((key) => ended.push(key));
   const join = (peerId: string, user: typeof alice) =>
     coordinator.join(callService.room(group), { peerId, user }, media);
-  return { coordinator, callService, chatService, transport, ended, join };
+  return {
+    coordinator,
+    callService,
+    chatService,
+    ongoingCalls,
+    transport,
+    ended,
+    join,
+  };
 }
 
 describe('CallCoordinator (invités d’un appel de groupe)', () => {
@@ -143,7 +153,11 @@ describe('CallCoordinator (gestion du direct par le propriétaire et les adminis
     const room = callService.find(group.key)!;
 
     coordinator.remove(room, 'p-bob', alice);
-    expect(transport.removed).toHaveBeenCalledWith('p-bob', { by: alice });
+    expect(transport.removed).toHaveBeenCalledWith(
+      group.key,
+      expect.objectContaining({ peerId: 'p-bob' }),
+      { by: alice },
+    );
     expect(room.has('p-bob')).toBe(false);
     // Depuis un autre onglet non plus.
     expect(join('p-bob-2', bob)).toEqual({
@@ -255,11 +269,45 @@ describe('CallCoordinator (gestion du direct par le propriétaire et les adminis
       expect(room.canRing('bob', now + RING_AGAIN_AFTER_MS)).toBe(true);
     });
 
-    it('ne fait pas revenir quelqu’un qui en a été retiré', () => {
+    it('une personne retirée sort du direct : elle n’y est plus, et n’y revient pas d’elle-même', () => {
       const { coordinator, room, join } = inCall();
       join('p-bob', bob);
       coordinator.remove(room, 'p-bob', alice);
-      expect(room.canRing('bob')).toBe(false);
+
+      expect(room.hasUser('bob')).toBe(false);
+      expect(join('p-bob', bob).ok).toBe(false);
+    });
+
+    it('son accueil le sait : aucun « Rejoindre », jusqu’à son rajout', () => {
+      const { coordinator, room, ongoingCalls, join } = inCall();
+      join('p-bob', bob);
+      coordinator.remove(room, 'p-bob', alice);
+      expect(ongoingCalls.viewFor(group.key, 'bob')?.removedBy?.id).toBe(
+        'alice',
+      );
+
+      coordinator.ring(room, ['bob'], alice);
+      expect(ongoingCalls.viewFor(group.key, 'bob')?.removedBy).toBeNull();
+    });
+
+    it('le propriétaire ou un administrateur peut la rajouter à tout moment', () => {
+      const { coordinator, room, transport, join } = inCall();
+      join('p-bob', bob);
+      coordinator.remove(room, 'p-bob', alice);
+
+      // Retirée, elle peut sonner : c'est ainsi qu'on la rajoute.
+      expect(room.canRing('bob')).toBe(true);
+      coordinator.ring(room, ['bob'], alice);
+      expect(transport.readmitted).toHaveBeenCalledWith(group.key, ['bob'], {
+        by: alice,
+      });
+      expect(join('p-bob', bob).ok).toBe(true);
+    });
+
+    it('rajouter quelqu’un qui n’a pas été retiré ne prévient de rien de plus', () => {
+      const { coordinator, room, transport } = inCall();
+      coordinator.ring(room, ['bob'], alice);
+      expect(transport.readmitted).not.toHaveBeenCalled();
     });
   });
 });

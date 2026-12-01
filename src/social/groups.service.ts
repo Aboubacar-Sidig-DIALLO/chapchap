@@ -123,7 +123,7 @@ export class GroupsService {
       include: GROUP_INCLUDE,
       orderBy: { createdAt: 'desc' },
     });
-    return groups.map((group) => this.toSummary(group));
+    return groups.map((group) => this.toSummary(group, userId));
   }
 
   /** Un groupe dont l'utilisateur fait partie. */
@@ -133,7 +133,7 @@ export class GroupsService {
       include: GROUP_INCLUDE,
     });
     if (!group) throw new NotFoundException(NOT_FOUND);
-    return this.toSummary(group);
+    return this.toSummary(group, userId);
   }
 
   /** Les autres membres des groupes de `userId`, chacun une fois. */
@@ -212,7 +212,7 @@ export class GroupsService {
       },
       include: GROUP_INCLUDE,
     });
-    return { group: this.toSummary(group), invitedIds: friendIds };
+    return { group: this.toSummary(group, userId), invitedIds: friendIds };
   }
 
   /** Renomme le groupe (propriétaire). */
@@ -222,7 +222,7 @@ export class GroupsService {
     name: string,
   ): Promise<GroupSummary> {
     await this.require(this.prisma, userId, groupId, 'owner');
-    return this.update(groupId, { name });
+    return this.update(userId, groupId, { name });
   }
 
   /**
@@ -235,7 +235,7 @@ export class GroupsService {
     permissions: GroupPermissions,
   ): Promise<GroupSummary> {
     await this.require(this.prisma, userId, groupId, 'owner');
-    return this.update(groupId, toStoredGroupPermissions(permissions));
+    return this.update(userId, groupId, toStoredGroupPermissions(permissions));
   }
 
   /**
@@ -257,7 +257,7 @@ export class GroupsService {
     const photo = bytes ? await this.groupPhotos.save(bytes) : null;
 
     try {
-      const group = await this.update(groupId, { photo });
+      const group = await this.update(userId, groupId, { photo });
       await this.groupPhotos.remove(previous);
       return group;
     } catch (error) {
@@ -499,7 +499,9 @@ export class GroupsService {
     return deleted;
   }
 
+  /** Modifie le groupe ; renvoie son résumé tel que `viewerId` (l'auteur du changement) le voit. */
   private async update(
+    viewerId: string,
     groupId: string,
     data: Prisma.GroupUpdateInput,
   ): Promise<GroupSummary> {
@@ -508,7 +510,7 @@ export class GroupsService {
       data,
       include: GROUP_INCLUDE,
     });
-    return this.toSummary(group);
+    return this.toSummary(group, viewerId);
   }
 
   private require(
@@ -532,7 +534,8 @@ export class GroupsService {
     return friendIds;
   }
 
-  private toSummary(group: GroupWithMembers): GroupSummary {
+  /** Le groupe tel que `viewerId` le voit (l'appel en cours : lui en a-t-on retiré ?). */
+  private toSummary(group: GroupWithMembers, viewerId: string): GroupSummary {
     return {
       id: group.id,
       name: group.name,
@@ -554,7 +557,7 @@ export class GroupsService {
           createdAt: invitation.createdAt.toISOString(),
         })),
       permissions: groupPermissions(group),
-      call: this.ongoingCalls.get(groupKey(group.id)),
+      call: this.ongoingCalls.viewFor(groupKey(group.id), viewerId),
     };
   }
 }

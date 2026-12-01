@@ -113,12 +113,21 @@ export class CallGateway
     this.subscription?.unsubscribe();
   }
 
-  /** Chacun voit s'il y a un appel en cours dans sa conversation, même sans y être. */
+  /**
+   * Chacun voit s'il y a un appel en cours dans sa conversation, même sans y
+   * être ; et s'il en a été retiré, il le sait dès l'ouverture : rien ne lui
+   * propose d'y entrer.
+   */
   handleConnection(client: CallSocket) {
+    const { conversation, user } = client.data;
     client.emit(
       'call:participants',
-      this.coordinator.participants(client.data.conversation.key),
+      this.coordinator.participants(conversation.key),
     );
+    const removedBy = this.callService
+      .find(conversation.key)
+      ?.removerOf(user.id);
+    if (removedBy) client.emit('call:removed', { by: removedBy });
   }
 
   handleDisconnect(client: CallSocket) {
@@ -246,8 +255,9 @@ export class CallGateway
   /**
    * Fait sonner des membres du groupe pour le direct en cours : ils le
    * rejoignent d'un geste (on ne fait entrer personne de force, son micro est
-   * à lui). Seuls de vrais membres, absents du direct, qui n'en ont pas été
-   * retirés ni n'y ont sonné il y a moins de `RING_AGAIN_AFTER_MS`.
+   * à lui). Seuls de vrais membres, absents du direct, qui n'y ont pas sonné
+   * il y a moins de `RING_AGAIN_AFTER_MS`. Un membre retiré peut être ainsi
+   * rajouté : son retrait est levé.
    */
   @SubscribeMessage('call:ring')
   async handleRing(

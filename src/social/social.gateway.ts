@@ -173,7 +173,10 @@ export class SocialGateway
       const target = targetFor(conversation, userId);
       if (!target) continue;
       const room = userRoom(userId);
-      this.server.to(room).emit('call:changed', { conversation: target, call });
+      this.server.to(room).emit('call:changed', {
+        conversation: target,
+        call: call?.view(userId) ?? null,
+      });
       if (startedBy && startedBy.id !== userId) {
         this.ring(conversation, [userId], { by: startedBy, reason: 'started' });
       }

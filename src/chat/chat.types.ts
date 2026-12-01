@@ -2,12 +2,7 @@ import type {
   Attachment,
   VoiceMetadata,
 } from '../attachments/attachment.types';
-import type {
-  CallParticipant,
-  CallReaction,
-  CallSignal,
-  CallSummary,
-} from '../call/call.types';
+import type { CallServerEvents, CallSummary } from '../call/call.types';
 import type { AuthSocketData } from '../auth/socket-auth';
 import type { Conversation } from '../social/conversation-access.service';
 import type {
@@ -240,7 +235,8 @@ export interface ConversationInfo {
   rights: ConversationRights;
 }
 
-export interface ServerToClientEvents {
+/** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */
+export interface ServerToClientEvents extends CallServerEvents {
   /** Conversation ouverte (accès vérifié), juste avant son historique. */
   'conversation:ready': (conversation: ConversationInfo) => void;
   /** Le groupe a changé : nom, photo, ou vos droits. */
@@ -280,14 +276,6 @@ export interface ServerToClientEvents {
   'message:reactions': (event: ReactionsEvent) => void;
   /** Un destinataire a ouvert un message à vue unique (diffusé à tous). */
   'view-once:opened': (event: ViewOnceOpenedEvent) => void;
-  /** Participants de l'appel, à la connexion puis à chaque changement (diffusé à tous). */
-  'call:participants': (participants: CallParticipant[]) => void;
-  /** Appel entre amis terminé par l'autre (raccroché, refusé, sans réponse) : on en sort. */
-  'call:ended': () => void;
-  /** Message WebRTC d'un autre participant (`peerId` : l'expéditeur). */
-  'call:signal': (signal: CallSignal) => void;
-  /** Réaction envoyée pendant le direct. */
-  'call:reaction': (reaction: CallReaction) => void;
   /** Talkie-walkie : quelqu'un prend la parole en direct. */
   'talkie:started': (event: TalkEvent) => void;
   /** Un morceau de sa voix (PCM 16 bits, 16 kHz, mono). */

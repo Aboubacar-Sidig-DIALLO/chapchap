@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Namespace, Server } from 'socket.io';
-import type { ChatMessage } from '../chat/chat.types';
+import type { ChatMessage, SocketData } from '../chat/chat.types';
 import type {
   CallModeration,
   CallParticipant,
@@ -12,7 +12,9 @@ import type {
 
 type MembersServer = Server<
   Record<string, never>,
-  CallServerEvents & { 'message:new': (message: ChatMessage) => void }
+  CallServerEvents & { 'message:new': (message: ChatMessage) => void },
+  Record<string, never>,
+  SocketData
 >;
 type GuestsNamespace = Namespace<Record<string, never>, GuestServerEvents>;
 
@@ -83,13 +85,45 @@ export class CallTransport {
   }
 
   /**
-   * Ce participant est retiré de l'appel : il en est prévenu. Un membre garde
-   * sa connexion (c'est aussi celle du chat) ; celle d'un invité se ferme.
+   * Ce participant est retiré de l'appel `key` : il en est prévenu. Un invité
+   * perd sa connexion. Un membre la garde (c'est aussi celle du chat), et
+   * tous ses onglets ouverts sur la conversation l'apprennent : aucun ne lui
+   * propose plus de rejoindre.
    */
-  removed(peerId: string, moderation: CallModeration) {
-    this.members?.to(peerId).emit('call:removed', moderation);
-    const guest = this.guests?.sockets.get(peerId);
-    guest?.emit('call:removed', moderation);
-    guest?.disconnect(true);
+  removed(
+    key: string,
+    participant: CallParticipant,
+    moderation: CallModeration,
+  ) {
+    if (participant.user.isGuest) {
+      const guest = this.guests?.sockets.get(participant.peerId);
+      guest?.emit('call:removed', moderation);
+      guest?.disconnect(true);
+      return;
+    }
+    void this.toUser(key, participant.user.id, (socket) =>
+      socket.emit('call:removed', moderation),
+    );
+  }
+
+  /** Ces personnes, retirées, sont rajoutées : leurs onglets peuvent de nouveau rejoindre. */
+  readmitted(key: string, userIds: string[], moderation: CallModeration) {
+    for (const userId of userIds) {
+      void this.toUser(key, userId, (socket) =>
+        socket.emit('call:readmitted', moderation),
+      );
+    }
+  }
+
+  /** Chaque connexion de `userId` ouverte sur la conversation `key`. */
+  private async toUser(
+    key: string,
+    userId: string,
+    send: (socket: { emit: MembersServer['emit'] }) => void,
+  ) {
+    const sockets = (await this.members?.in(key).fetchSockets()) ?? [];
+    for (const socket of sockets) {
+      if (socket.data.user?.id === userId) send(socket);
+    }
   }
 }

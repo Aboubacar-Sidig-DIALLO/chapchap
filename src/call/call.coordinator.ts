@@ -127,10 +127,14 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     this.broadcastParticipants(room);
   }
 
-  /** Retire un participant de l'appel : il est prévenu, et n'y revient pas tant qu'il dure. */
+  /**
+   * Retire un participant de l'appel : il est prévenu, et n'y revient pas de
+   * lui-même (le propriétaire ou un administrateur peut l'y rajouter).
+   */
   remove(room: CallRoom, peerId: string, by: ChatUser) {
-    if (!room.remove(peerId)) return;
-    this.transport.removed(peerId, { by });
+    const participant = room.get(peerId);
+    if (!participant || !room.remove(peerId, by)) return;
+    this.transport.removed(room.key, participant, { by });
     this.afterDeparture(room);
   }
 
@@ -140,6 +144,13 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
    */
   ring(room: CallRoom, userIds: string[], by: ChatUser) {
     room.markRung(userIds);
+    // Faire sonner quelqu'un qu'on avait retiré, c'est le rajouter.
+    const readmitted = room.readmit(userIds);
+    if (readmitted.length > 0) {
+      this.transport.readmitted(room.key, readmitted, { by });
+      // Leur accueil le sait aussi : « Rejoindre » leur est de nouveau proposé.
+      this.broadcastParticipants(room);
+    }
     this.ongoingCalls.invite(room.conversation, userIds, toPublicUser(by));
   }
 
@@ -280,6 +291,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
       room.conversation,
       participants.map((participant) => participant.user),
       room.startedAt(),
+      room.removals(),
     );
   }
 }
@@ -288,7 +300,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
 function joinError(room: CallRoom, peer: CallPeer): string | null {
   if (room.has(peer.peerId)) return null;
   if (room.isRemoved(peer.user.id)) {
-    return 'Vous avez été retiré de ce direct : vous pourrez rejoindre le prochain';
+    return 'Vous avez été retiré de ce direct : le propriétaire ou un administrateur peut vous y rajouter';
   }
   // Deux onglets dans le même appel : on s'entendrait en écho.
   if (room.hasUser(peer.user.id)) {
