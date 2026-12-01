@@ -26,6 +26,7 @@ function setup() {
   const transport = {
     participants: jest.fn(),
     floor: jest.fn(),
+    floorRevoked: jest.fn(),
     signal: jest.fn(),
     reaction: jest.fn(),
     ended: jest.fn(),
@@ -380,6 +381,39 @@ describe('CallCoordinator (gestion du direct par le propriétaire et les adminis
       coordinator.changeFloor(room, (floor) => floor.give(bob.id));
       expect(transport.unmuted).toHaveBeenCalled();
       expect(room.floorState()?.speakerId).toBe(bob.id);
+    });
+
+    it('le propriétaire retire la parole à qui la monopolise : elle passe au suivant', () => {
+      const { coordinator, room, transport } = withFloor();
+      coordinator.floorForSelf(group.key, 'p-bob', 'request');
+      coordinator.floorForSelf(group.key, 'p-paul', 'request');
+      coordinator.setMedia(group.key, 'p-bob', media);
+
+      coordinator.revokeFloor(room, alice);
+      expect(room.floorState()?.speakerId).toBe(paul.id);
+      expect(room.get('p-bob')?.audio).toBe(false);
+      expect(transport.floorRevoked).toHaveBeenCalledWith('p-bob', {
+        by: alice,
+      });
+    });
+
+    it('donner la parole à un autre la retire à l’orateur, qui le sait', () => {
+      const { coordinator, room, transport } = withFloor();
+      coordinator.floorForSelf(group.key, 'p-bob', 'request');
+
+      coordinator.giveFloor(room, 'p-paul', alice);
+      expect(room.floorState()?.speakerId).toBe(paul.id);
+      expect(transport.floorRevoked).toHaveBeenCalledWith('p-bob', {
+        by: alice,
+      });
+    });
+
+    it('se retirer la parole à soi-même ne prévient personne', () => {
+      const { coordinator, room, transport } = withFloor();
+      coordinator.giveFloor(room, 'p-alice', alice);
+      coordinator.revokeFloor(room, alice);
+      expect(room.floorState()?.speakerId).toBeNull();
+      expect(transport.floorRevoked).not.toHaveBeenCalled();
     });
 
     it('désactivé, chacun reprend la main sur son micro', () => {

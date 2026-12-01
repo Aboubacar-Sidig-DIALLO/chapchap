@@ -92,6 +92,8 @@ export interface CallServerEvents {
    * changement ; `null` : chacun parle librement.
    */
   'call:floor': (floor: CallFloor | null) => void;
+  /** `by` (propriétaire ou administrateur) vous a retiré la parole : elle passe à un autre. */
+  'call:floor-revoked': (event: CallModeration) => void;
 }
 
 /** Qui, parmi le propriétaire et les administrateurs, a agi sur vous pendant l'appel. */

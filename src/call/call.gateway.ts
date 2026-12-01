@@ -359,15 +359,16 @@ export class CallGateway
     const error = floorTakeoverError(check.moderator, client.data.user.id);
     if (error) return { ok: false, error };
 
-    const by = client.data.user;
-    if (target.micLockedBy) this.coordinator.unmute(room, target.peerId, by);
-    this.coordinator.changeFloor(room, (floor) => floor.give(target.user.id));
+    this.coordinator.giveFloor(room, target.peerId, client.data.user);
     return { ok: true };
   }
 
-  /** Met fin au tour de l'orateur : la parole passe au premier de la file. */
-  @SubscribeMessage('call:floor-end')
-  async handleFloorEnd(
+  /**
+   * Retire la parole à l'orateur (s'il la monopolise) : elle passe au premier
+   * de la file, et il sait qui la lui a retirée. Pas à plus haut que soi.
+   */
+  @SubscribeMessage('call:floor-revoke')
+  async handleFloorRevoke(
     @ConnectedSocket() client: CallSocket,
   ): Promise<MessageActionAck> {
     const check = await this.moderatorOf(client);
@@ -375,9 +376,7 @@ export class CallGateway
     const error = floorTakeoverError(check.moderator, client.data.user.id);
     if (error) return { ok: false, error };
 
-    this.coordinator.changeFloor(check.moderator.room, (floor) =>
-      floor.endTurn(),
-    );
+    this.coordinator.revokeFloor(check.moderator.room, client.data.user);
     return { ok: true };
   }
 

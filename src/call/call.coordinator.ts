@@ -112,6 +112,41 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Le propriétaire ou un administrateur retire la parole à l'orateur (qui la
+   * monopolise) : elle passe au premier de la file, et l'orateur sait qui la
+   * lui a retirée. Droits vérifiés par l'appelant.
+   */
+  revokeFloor(room: CallRoom, by: ChatUser) {
+    const speaker = speakerOf(room);
+    if (!speaker) return;
+    this.changeFloor(room, (floor) => floor.endTurn());
+    this.tellFloorRevoked(speaker, by);
+  }
+
+  /**
+   * Le propriétaire ou un administrateur donne la parole à ce participant,
+   * hors de la file ; son micro, s'il était bloqué, est réactivé. L'orateur
+   * qui la perd le sait. Droits vérifiés par l'appelant.
+   */
+  giveFloor(room: CallRoom, peerId: string, by: ChatUser) {
+    const target = room.get(peerId);
+    if (!target) return;
+    const speaker = speakerOf(room);
+    if (target.micLockedBy) this.unmute(room, peerId, by);
+    this.changeFloor(room, (floor) => floor.give(target.user.id));
+    if (speaker && speaker.user.id !== target.user.id) {
+      this.tellFloorRevoked(speaker, by);
+    }
+  }
+
+  /** Prévient l'orateur qu'on lui a retiré la parole (sauf s'il l'a fait lui-même). */
+  private tellFloorRevoked(speaker: CallParticipant, by: ChatUser) {
+    if (speaker.user.id !== by.id) {
+      this.transport.floorRevoked(speaker.peerId, { by });
+    }
+  }
+
+  /**
    * Ce que chaque participant, membre ou invité, fait du tour de parole pour
    * lui-même : demander la parole, retirer sa demande, rendre la parole (elle
    * passe alors au suivant).
@@ -352,6 +387,12 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
       room.removals(),
     );
   }
+}
+
+/** L'orateur du tour de parole, s'il y en a un. */
+function speakerOf(room: CallRoom): CallParticipant | undefined {
+  const speakerId = room.floorState()?.speakerId;
+  return room.list().find((participant) => participant.user.id === speakerId);
 }
 
 /** Pourquoi cette connexion ne peut pas entrer dans l'appel ; `null` si elle le peut. */

@@ -51,6 +51,12 @@ export class CallTransport {
     this.guests?.to(key).emit('call:floor', floor);
   }
 
+  /** Le propriétaire ou un administrateur a retiré la parole à ce participant. */
+  floorRevoked(peerId: string, moderation: CallModeration) {
+    this.members?.to(peerId).emit('call:floor-revoked', moderation);
+    this.guests?.to(peerId).emit('call:floor-revoked', moderation);
+  }
+
   signal(peerId: string, signal: CallSignal) {
     this.members?.to(peerId).emit('call:signal', signal);
     this.guests?.to(peerId).emit('call:signal', signal);
