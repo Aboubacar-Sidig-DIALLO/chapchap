@@ -563,7 +563,8 @@ export class ChatGateway
 
   /**
    * Le participant réagit à un message (`emoji`), ou retire sa réaction
-   * (`null`). `atMs` : sur un moment précis de son vocal (« 🔥 à 0:42 »).
+   * (`null`). `atMs` : sur un moment précis de son vocal (« 🔥 à 0:42 ») ;
+   * chaque moment a sa propre réaction, indépendante de celle au message.
    */
   @SubscribeMessage('message:react')
   handleReact(

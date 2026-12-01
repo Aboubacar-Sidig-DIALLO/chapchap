@@ -10,6 +10,7 @@ import type {
   Reaction,
   ReadReceipt,
 } from './chat.types';
+import { applyReaction, canReact, withoutMoments } from './reactions';
 import { isMomentOf, voiceDurationOf } from './replies';
 import { toViewOnceItem } from './view-once';
 
@@ -308,8 +309,9 @@ export class ConversationStore {
   }
 
   /**
-   * Pose, remplace ou retire (`null`) la réaction de `user` sur un message ;
-   * `atMs` la pose sur un moment précis de son vocal (« 🔥 à 0:42 »).
+   * Pose, remplace ou retire (`null`) la réaction de `user` sur tout le
+   * message ou, avec `atMs`, sur ce moment précis de son vocal (« 🔥 à
+   * 0:42 ») — un participant peut réagir à plusieurs moments (`reactions.ts`).
    * Retourne les réactions à jour, ou `null` si rien n'a changé (ou si le
    * moment n'existe pas dans le vocal).
    */
@@ -320,20 +322,12 @@ export class ConversationStore {
     atMs?: number,
   ): Reaction[] | null {
     const message = this.messages.find((item) => item.id === messageId);
-    if (!message || message.deletedBy) return null;
-    if (emoji && atMs !== undefined && !isMomentOf(message, atMs)) return null;
+    if (!message || !canReact(message, user.id)) return null;
+    if (atMs !== undefined && !isMomentOf(message, atMs)) return null;
 
-    const current = message.reactions.find((item) => item.user.id === user.id);
-    const isUnchanged = emoji
-      ? current?.emoji === emoji && current.atMs === atMs
-      : !current;
-    if (isUnchanged) return null;
-
-    const others = message.reactions.filter((item) => item.user.id !== user.id);
-    message.reactions = emoji
-      ? [...others, { user, emoji, ...(atMs !== undefined && { atMs }) }]
-      : others;
-    return message.reactions;
+    const reactions = applyReaction(message.reactions, user, emoji, atMs);
+    if (reactions) message.reactions = reactions;
+    return reactions;
   }
 
   /**
@@ -409,12 +403,9 @@ export class ConversationStore {
       this.messages = this.messages.filter((item) => item.id !== messageId);
       return { ok: true, attachment, message: null };
     }
-    // Plus de vocal : les réactions posées sur l'un de ses moments valent pour tout le message.
+    // Plus de vocal : ses moments disparaissent, chacun garde une réaction au message.
     if (voiceDurationOf(message) === null) {
-      message.reactions = message.reactions.map(({ user, emoji }) => ({
-        user,
-        emoji,
-      }));
+      message.reactions = withoutMoments(message.reactions);
     }
     message.editedAt = new Date().toISOString();
     return { ok: true, attachment, message };

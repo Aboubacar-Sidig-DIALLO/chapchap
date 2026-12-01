@@ -1,8 +1,10 @@
+import { MAX_MOMENT_REACTIONS } from './chat.constants';
 import { ConversationStore } from './conversation-store';
 import { parseReplyTo } from './replies';
 
 const alice = { id: 'alice', name: 'Alice' };
 const bob = { id: 'bob', name: 'Bob' };
+const carol = { id: 'carol', name: 'Carol' };
 const createdAt = '2026-01-01T12:00:00.000Z';
 const voice = {
   id: 'v1',
@@ -97,23 +99,57 @@ describe('Réponses et moments d’un vocal', () => {
   });
 
   describe('réaction à un moment', () => {
-    it('pose « 🔥 à 0:42 », puis la déplace, puis la retire', () => {
+    it('réagit à plusieurs moments, chacun indépendamment du message', () => {
       const { store } = setup();
       expect(store.setReaction('voice', bob, '🔥', 42_000)).toEqual([
         { user: bob, emoji: '🔥', atMs: 42_000 },
       ]);
       // Même emoji, même moment : rien ne change.
       expect(store.setReaction('voice', bob, '🔥', 42_000)).toBeNull();
-      // Même emoji, autre moment : une seule réaction par participant, déplacée.
-      expect(store.setReaction('voice', bob, '🔥', 10_000)).toEqual([
-        { user: bob, emoji: '🔥', atMs: 10_000 },
+      // Autre moment : une réaction de plus.
+      expect(store.setReaction('voice', bob, '😂', 10_000)).toEqual([
+        { user: bob, emoji: '🔥', atMs: 42_000 },
+        { user: bob, emoji: '😂', atMs: 10_000 },
       ]);
-      // Sur tout le message : le moment disparaît.
-      expect(store.setReaction('voice', bob, '🔥')).toEqual([
-        { user: bob, emoji: '🔥' },
+      // Même moment, autre emoji : remplacée sur place.
+      expect(store.setReaction('voice', bob, '❤️', 42_000)).toEqual([
+        { user: bob, emoji: '❤️', atMs: 42_000 },
+        { user: bob, emoji: '😂', atMs: 10_000 },
       ]);
-      expect(store.setReaction('voice', bob, null)).toEqual([]);
-      expect(store.setReaction('voice', bob, null)).toBeNull();
+      // Sur tout le message : s'ajoute, sans toucher aux moments.
+      expect(store.setReaction('voice', bob, '👏')).toHaveLength(3);
+      // Retirer un moment ne retire que lui.
+      expect(store.setReaction('voice', bob, null, 10_000)).toEqual([
+        { user: bob, emoji: '❤️', atMs: 42_000 },
+        { user: bob, emoji: '👏' },
+      ]);
+      expect(store.setReaction('voice', bob, null, 10_000)).toBeNull();
+      expect(store.setReaction('voice', bob, null)).toEqual([
+        { user: bob, emoji: '❤️', atMs: 42_000 },
+      ]);
+    });
+
+    it('plafonne les moments par participant', () => {
+      const { store } = setup();
+      for (let index = 0; index < MAX_MOMENT_REACTIONS; index++) {
+        expect(
+          store.setReaction('voice', bob, '🔥', index * 1000),
+        ).not.toBeNull();
+      }
+      expect(store.setReaction('voice', bob, '🔥', 59_000)).toBeNull();
+      // Changer l'emoji d'un moment existant reste permis, comme réagir au message.
+      expect(store.setReaction('voice', bob, '😮', 0)).not.toBeNull();
+      expect(store.setReaction('voice', bob, '🔥')).not.toBeNull();
+      // Les autres participants ont leur propre quota.
+      expect(store.setReaction('voice', carol, '🔥', 59_000)).not.toBeNull();
+    });
+
+    it("refuse que l'auteur réagisse à son propre message", () => {
+      const { store } = setup();
+      expect(store.setReaction('voice', alice, '🔥')).toBeNull();
+      expect(store.setReaction('voice', alice, '🔥', 1_000)).toBeNull();
+      expect(store.setReaction('text', alice, '❤️')).toBeNull();
+      expect(store.find('voice')?.reactions).toEqual([]);
     });
 
     it('refuse un moment hors du vocal ou sur un message sans vocal', () => {
@@ -133,12 +169,18 @@ describe('Réponses et moments d’un vocal', () => {
           attachments: [voice],
           createdAt,
         },
-        { recipientIds: ['bob'] },
+        { recipientIds: ['bob', 'carol'] },
       );
-      store.setReaction('m', alice, '🔥', 5_000);
+      store.setReaction('m', carol, '🔥', 5_000);
+      store.setReaction('m', carol, '😂', 9_000);
+      store.setReaction('m', bob, '😮', 1_000);
+      store.setReaction('m', bob, '❤️');
+      store.setReaction('m', bob, '👏', 2_000);
       const result = store.removeAttachment('m', 'v1', alice);
+      // Une seule par participant : la sienne au message, sinon la dernière posée.
       expect(result.ok && result.message?.reactions).toEqual([
-        { user: alice, emoji: '🔥' },
+        { user: carol, emoji: '😂' },
+        { user: bob, emoji: '❤️' },
       ]);
     });
   });

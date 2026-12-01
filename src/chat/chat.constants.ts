@@ -8,6 +8,13 @@ export function isReactionEmoji(value: unknown): value is ReactionEmoji {
 }
 
 /**
+ * Réactions qu'un participant peut poser sur les moments d'un même vocal :
+ * assez pour annoter un long vocal, pas de quoi le noyer (ni la diffusion).
+ * À garder synchronisé avec le client (`lib/config.ts`).
+ */
+export const MAX_MOMENT_REACTIONS = 12;
+
+/**
  * Ce qu'il reste à vivre à un message une fois vu : son compte à rebours ne
  * part, pour chaque destinataire, qu'au moment où il le voit à l'écran.
  * Application de l'instant : rien n'est conservé au-delà (ni en mémoire, ni
