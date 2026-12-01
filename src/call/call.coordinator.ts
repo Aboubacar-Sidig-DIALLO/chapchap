@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Subject, type Subscription } from 'rxjs';
 import { isReactionEmoji } from '../chat/chat.constants';
 import { ChatService } from '../chat/chat.service';
-import type { ChatUser } from '../chat/chat.types';
+import type { ChatUser, MessageActionAck } from '../chat/chat.types';
 import { recipientsOf } from '../chat/message-audience';
 import type { Conversation } from '../social/conversation-access.service';
 import { OngoingCallsService } from '../social/ongoing-calls.service';
@@ -18,12 +18,18 @@ import {
   MAX_GROUP_CALL_PARTICIPANTS,
   type CallRoom,
 } from './call.service';
+import type { CallFloor, SpeakingFloor } from './speaking-floor';
 import type {
   CallJoinAck,
   CallMedia,
   CallParticipant,
   CallSummary,
 } from './call.types';
+
+const FLOOR_OFF = 'Le tour de parole n’est pas activé dans ce direct';
+
+/** Ce que chacun fait du tour de parole pour lui-même. */
+export type OwnFloorAction = 'request' | 'cancel' | 'release';
 
 /** Sans réponse au bout de ce délai, un appel entre amis cesse de sonner. */
 const RING_TIMEOUT_MS = 30_000;
@@ -87,6 +93,57 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   /** Participants de l'appel en cours dans la conversation `key` (aucun s'il n'y en a pas). */
   participants(key: string): CallParticipant[] {
     return this.callService.find(key)?.list() ?? [];
+  }
+
+  /** Le tour de parole de l'appel en cours dans la conversation `key` ; `null` sans lui. */
+  floor(key: string): CallFloor | null {
+    return this.callService.find(key)?.floorState() ?? null;
+  }
+
+  /** Active ou désactive le tour de parole (droits vérifiés par l'appelant). */
+  setFloorMode(room: CallRoom, enabled: boolean, by: ChatUser) {
+    const changed = enabled ? room.enableFloor(by) : room.disableFloor();
+    if (changed) this.broadcastParticipants(room);
+  }
+
+  /** Change le tour de parole (droits vérifiés par l'appelant) ; tous le voient aussitôt. */
+  changeFloor(room: CallRoom, change: (floor: SpeakingFloor) => boolean) {
+    if (room.updateFloor(change)) this.broadcastParticipants(room);
+  }
+
+  /**
+   * Ce que chaque participant, membre ou invité, fait du tour de parole pour
+   * lui-même : demander la parole, retirer sa demande, rendre la parole (elle
+   * passe alors au suivant).
+   */
+  floorForSelf(
+    key: string,
+    peerId: string,
+    action: OwnFloorAction,
+  ): MessageActionAck {
+    const room = this.callService.find(key);
+    const me = room?.get(peerId);
+    if (!room || !me)
+      return { ok: false, error: 'Vous n’êtes pas dans ce direct' };
+    const floor = room.floorState();
+    if (!floor) return { ok: false, error: FLOOR_OFF };
+    if (action === 'request' && me.micLockedBy) {
+      return {
+        ok: false,
+        error: `${me.micLockedBy.name} a coupé votre micro : seuls le propriétaire ou un administrateur peuvent vous donner la parole`,
+      };
+    }
+    if (action === 'release' && floor.speakerId !== me.user.id) {
+      return { ok: false, error: 'Vous n’avez pas la parole' };
+    }
+
+    const userId = me.user.id;
+    this.changeFloor(room, (speaking) => {
+      if (action === 'request') return speaking.request(userId);
+      if (action === 'cancel') return speaking.cancel(userId);
+      return speaking.endTurn();
+    });
+    return { ok: true };
   }
 
   /** Entre dans l'appel ; la réponse liste les participants à qui se connecter. */
@@ -287,6 +344,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   private broadcastParticipants(room: CallRoom) {
     const participants = room.list();
     this.transport.participants(room.key, participants);
+    this.transport.floor(room.key, room.floorState());
     this.ongoingCalls.update(
       room.conversation,
       participants.map((participant) => participant.user),

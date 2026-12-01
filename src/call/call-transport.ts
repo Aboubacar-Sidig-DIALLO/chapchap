@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Namespace, Server } from 'socket.io';
 import type { ChatMessage, SocketData } from '../chat/chat.types';
+import type { CallFloor } from './speaking-floor';
 import type {
   CallModeration,
   CallParticipant,
@@ -42,6 +43,12 @@ export class CallTransport {
   participants(key: string, participants: CallParticipant[]) {
     this.members?.to(key).emit('call:participants', participants);
     this.guests?.to(key).emit('call:participants', participants);
+  }
+
+  /** Le tour de parole à jour, pour tous ceux qui suivent l'appel `key`. */
+  floor(key: string, floor: CallFloor | null) {
+    this.members?.to(key).emit('call:floor', floor);
+    this.guests?.to(key).emit('call:floor', floor);
   }
 
   signal(peerId: string, signal: CallSignal) {

@@ -124,6 +124,7 @@ export class CallGateway
       'call:participants',
       this.coordinator.participants(conversation.key),
     );
+    client.emit('call:floor', this.coordinator.floor(conversation.key));
     const removedBy = this.callService
       .find(conversation.key)
       ?.removerOf(user.id);
@@ -289,6 +290,97 @@ export class CallGateway
     return { ok: true, rungIds };
   }
 
+  /**
+   * Active ou désactive le tour de parole : une seule personne parle à la
+   * fois, et la parole passe de l'un à l'autre dans l'ordre des demandes.
+   */
+  @SubscribeMessage('call:floor-mode')
+  async handleFloorMode(
+    @ConnectedSocket() client: CallSocket,
+    @MessageBody() enabled: unknown,
+  ): Promise<MessageActionAck> {
+    if (typeof enabled !== 'boolean')
+      return { ok: false, error: 'Réglage invalide' };
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+    this.coordinator.setFloorMode(
+      check.moderator.room,
+      enabled,
+      client.data.user,
+    );
+    return { ok: true };
+  }
+
+  /** Demande la parole (aussitôt si elle est libre, sinon en file). */
+  @SubscribeMessage('call:floor-request')
+  handleFloorRequest(@ConnectedSocket() client: CallSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversation.key,
+      client.id,
+      'request',
+    );
+  }
+
+  /** Retire sa demande de parole. */
+  @SubscribeMessage('call:floor-cancel')
+  handleFloorCancel(@ConnectedSocket() client: CallSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversation.key,
+      client.id,
+      'cancel',
+    );
+  }
+
+  /** Rend la parole : elle passe au premier de la file. */
+  @SubscribeMessage('call:floor-release')
+  handleFloorRelease(@ConnectedSocket() client: CallSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversation.key,
+      client.id,
+      'release',
+    );
+  }
+
+  /**
+   * Donne la parole à quelqu'un de précis, hors de la file (soi compris) ;
+   * son micro, s'il était bloqué, est réactivé. On ne la reprend pas à plus
+   * haut que soi.
+   */
+  @SubscribeMessage('call:floor-give')
+  async handleFloorGive(
+    @ConnectedSocket() client: CallSocket,
+    @MessageBody() peerId: unknown,
+  ): Promise<MessageActionAck> {
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+    const { room } = check.moderator;
+    const target = typeof peerId === 'string' ? room.get(peerId) : undefined;
+    if (!target) return { ok: false, error: ALREADY_GONE };
+    const error = floorTakeoverError(check.moderator, client.data.user.id);
+    if (error) return { ok: false, error };
+
+    const by = client.data.user;
+    if (target.micLockedBy) this.coordinator.unmute(room, target.peerId, by);
+    this.coordinator.changeFloor(room, (floor) => floor.give(target.user.id));
+    return { ok: true };
+  }
+
+  /** Met fin au tour de l'orateur : la parole passe au premier de la file. */
+  @SubscribeMessage('call:floor-end')
+  async handleFloorEnd(
+    @ConnectedSocket() client: CallSocket,
+  ): Promise<MessageActionAck> {
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+    const error = floorTakeoverError(check.moderator, client.data.user.id);
+    if (error) return { ok: false, error };
+
+    this.coordinator.changeFloor(check.moderator.room, (floor) =>
+      floor.endTurn(),
+    );
+    return { ok: true };
+  }
+
   /** Une action de gestion sur un participant, si l'on a la main sur lui. */
   private async moderateOne(
     client: CallSocket,
@@ -377,4 +469,27 @@ function targetError(moderator: Moderator, peerId: unknown): string | null {
       : 'Seul le propriétaire peut agir sur un administrateur';
   }
   return null;
+}
+
+/**
+ * Pourquoi ce modérateur ne peut pas reprendre la parole à l'orateur ; `null`
+ * s'il le peut (parole libre, c'est lui, ou il a la main sur l'orateur).
+ */
+function floorTakeoverError(
+  { room, role }: Moderator,
+  userId: string,
+): string | null {
+  const floor = room.floorState();
+  if (!floor) return 'Le tour de parole n’est pas activé dans ce direct';
+  const speaker = room
+    .list()
+    .find((participant) => participant.user.id === floor.speakerId);
+  if (
+    !speaker ||
+    speaker.user.id === userId ||
+    canModerateCall(role, speaker.role)
+  ) {
+    return null;
+  }
+  return `${speaker.user.name} a la parole : attendez la fin de son tour`;
 }

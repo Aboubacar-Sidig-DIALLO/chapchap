@@ -1,6 +1,7 @@
 import type { ReactionEmoji } from '../chat/chat.constants';
 import type { ChatUser } from '../chat/chat.types';
 import type { CallRole } from '../social/group-rights';
+import type { CallFloor } from './speaking-floor';
 
 /** Ce qu'un participant partage : son micro (non coupé) et sa caméra. */
 export interface CallMedia {
@@ -86,6 +87,11 @@ export interface CallServerEvents {
   'call:removed': (event: CallModeration) => void;
   /** `by` vous a rajouté au direct dont vous aviez été retiré : vous pouvez le rejoindre. */
   'call:readmitted': (event: CallModeration) => void;
+  /**
+   * Le tour de parole (qui parle, qui attend), à la connexion puis à chaque
+   * changement ; `null` : chacun parle librement.
+   */
+  'call:floor': (floor: CallFloor | null) => void;
 }
 
 /** Qui, parmi le propriétaire et les administrateurs, a agi sur vous pendant l'appel. */

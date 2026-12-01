@@ -3,6 +3,7 @@ import type { ChatUser } from '../chat/chat.types';
 import type { Conversation } from '../social/conversation-access.service';
 import type { CallRole } from '../social/group-rights';
 import type { CallMedia, CallParticipant, CallSummary } from './call.types';
+import { type CallFloor, SpeakingFloor } from './speaking-floor';
 
 /** Au-delà, la connexion en maillage (chacun envoie à chacun) sature les réseaux mobiles. */
 export const MAX_GROUP_CALL_PARTICIPANTS = 8;
@@ -32,6 +33,7 @@ interface CallHistory {
  * ouvert : chacun entre et sort quand il veut, le dernier à partir le clôt.
  * Le propriétaire et les administrateurs peuvent en retirer quelqu'un : il
  * n'y revient pas de lui-même tant qu'il dure, mais eux peuvent l'y rajouter.
+ * Ils peuvent aussi y organiser la parole : une seule personne parle à la fois.
  */
 export class CallRoom {
   private readonly participants = new Map<string, StoredParticipant>();
@@ -49,6 +51,8 @@ export class CallRoom {
   private readonly micLocks = new Map<string, ChatUser>();
   /** Quand chaque membre a été invité à sonner pour la dernière fois (ms). */
   private readonly rungAt = new Map<string, number>();
+  /** Tour de parole, s'il est activé : seul l'orateur peut ouvrir son micro. */
+  private floor: SpeakingFloor | null = null;
 
   constructor(private current: Conversation) {}
 
@@ -144,16 +148,53 @@ export class CallRoom {
       peerId,
       user,
       ...media,
-      // Micro bloqué : il entre micro coupé.
-      audio: media.audio && !this.micLocks.has(user.id),
+      // Micro bloqué, ou pas son tour de parole : il entre micro coupé.
+      audio: media.audio && this.mayTalk(user.id),
       joinedAt: this.participants.get(peerId)?.joinedAt ?? now,
     });
     return others;
   }
 
-  /** `true` si le participant était dans l'appel. */
+  /** `true` si le participant était dans l'appel. S'il avait la parole, elle passe au suivant. */
   leave(peerId: string): boolean {
+    const participant = this.participants.get(peerId);
+    if (!participant) return false;
+    this.floor?.forget(participant.user.id);
     return this.participants.delete(peerId);
+  }
+
+  /** Le tour de parole, tel que tous le voient ; `null` : chacun parle librement. */
+  floorState(): CallFloor | null {
+    return this.floor?.toState() ?? null;
+  }
+
+  /**
+   * Active le tour de parole (`by` : qui) : tous les micros se coupent, et
+   * la parole est libre jusqu'à la première demande. Jamais entre amis.
+   */
+  enableFloor(by: ChatUser): boolean {
+    if (this.isDirect || this.floor) return false;
+    this.floor = new SpeakingFloor(by);
+    this.silenceWhoMayNotTalk();
+    return true;
+  }
+
+  /** Désactive le tour de parole : chacun gère de nouveau son micro (qui reste coupé). */
+  disableFloor(): boolean {
+    if (!this.floor) return false;
+    this.floor = null;
+    return true;
+  }
+
+  /**
+   * Applique un changement au tour de parole (demande, fin de tour…), puis
+   * coupe le micro de qui n'a plus la parole. `false` : il n'est pas activé,
+   * ou rien n'a changé.
+   */
+  updateFloor(change: (floor: SpeakingFloor) => boolean): boolean {
+    if (!this.floor || !change(this.floor)) return false;
+    this.silenceWhoMayNotTalk();
+    return true;
   }
 
   /** Retire le participant (`by` : qui l'a fait), et l'empêche de revenir de lui-même. */
@@ -233,11 +274,14 @@ export class CallRoom {
     if (this.history) this.history.declined = true;
   }
 
-  /** `true` si quelque chose a changé. Un micro bloqué reste coupé, quoi qu'il demande. */
+  /**
+   * `true` si quelque chose a changé. Micro bloqué, ou pas son tour de
+   * parole : il reste coupé, quoi qu'il demande.
+   */
   setMedia(peerId: string, requested: CallMedia): boolean {
     const participant = this.participants.get(peerId);
     const media =
-      participant && this.micLocks.has(participant.user.id)
+      participant && !this.mayTalk(participant.user.id)
         ? { ...requested, audio: false }
         : requested;
     if (
@@ -249,6 +293,21 @@ export class CallRoom {
     this.participants.set(peerId, { ...participant, ...media });
     if (media.video && this.history) this.history.hadVideo = true;
     return true;
+  }
+
+  /** Peut-il ouvrir son micro ? Pas bloqué, et, au tour de parole, c'est le sien. */
+  private mayTalk(userId: string): boolean {
+    if (this.micLocks.has(userId)) return false;
+    return !this.floor || this.floor.speakerId === userId;
+  }
+
+  /** Coupe le micro de qui ne peut plus parler (la parole a changé de mains). */
+  private silenceWhoMayNotTalk() {
+    for (const [peerId, participant] of this.participants) {
+      if (participant.audio && !this.mayTalk(participant.user.id)) {
+        this.participants.set(peerId, { ...participant, audio: false });
+      }
+    }
   }
 
   private withRole(participant: StoredParticipant): CallParticipant {
@@ -277,6 +336,7 @@ export class CallRoom {
     this.removedBy.clear();
     this.micLocks.clear();
     this.rungAt.clear();
+    this.floor = null;
     const endedAt = new Date().toISOString();
     // Entre amis, seule compte la conversation : la sonnerie n'en fait pas partie.
     const from = this.isDirect ? answeredAt : startedAt;

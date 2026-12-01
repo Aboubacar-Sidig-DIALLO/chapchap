@@ -25,6 +25,7 @@ function setup() {
   const chatService = new ChatService();
   const transport = {
     participants: jest.fn(),
+    floor: jest.fn(),
     signal: jest.fn(),
     reaction: jest.fn(),
     ended: jest.fn(),
@@ -308,6 +309,85 @@ describe('CallCoordinator (gestion du direct par le propriétaire et les adminis
       const { coordinator, room, transport } = inCall();
       coordinator.ring(room, ['bob'], alice);
       expect(transport.readmitted).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('tour de parole', () => {
+    function withFloor() {
+      const ctx = setup();
+      ctx.join('p-alice', alice);
+      ctx.join('p-bob', bob);
+      ctx.join('p-paul', paul);
+      const room = ctx.callService.find(group.key)!;
+      ctx.coordinator.setFloorMode(room, true, alice);
+      return { ...ctx, room };
+    }
+
+    it('coupe tous les micros à l’activation, et l’annonce à tous', () => {
+      const { room, transport } = withFloor();
+      expect(room.list().every((participant) => !participant.audio)).toBe(true);
+      expect(transport.floor).toHaveBeenLastCalledWith(group.key, {
+        enabledBy: alice,
+        speakerId: null,
+        queue: [],
+      });
+    });
+
+    it('seul l’orateur peut ouvrir son micro', () => {
+      const { coordinator, room } = withFloor();
+      coordinator.floorForSelf(group.key, 'p-bob', 'request');
+      coordinator.floorForSelf(group.key, 'p-paul', 'request');
+
+      coordinator.setMedia(group.key, 'p-bob', media);
+      coordinator.setMedia(group.key, 'p-paul', media);
+      expect(room.get('p-bob')?.audio).toBe(true);
+      expect(room.get('p-paul')?.audio).toBe(false);
+    });
+
+    it('à la fin d’un tour, la parole passe au suivant et l’ancien orateur se tait', () => {
+      const { coordinator, room } = withFloor();
+      coordinator.floorForSelf(group.key, 'p-bob', 'request');
+      coordinator.floorForSelf(group.key, 'p-paul', 'request');
+      coordinator.setMedia(group.key, 'p-bob', media);
+
+      // Seul l’orateur rend la parole.
+      expect(coordinator.floorForSelf(group.key, 'p-paul', 'release').ok).toBe(
+        false,
+      );
+      expect(coordinator.floorForSelf(group.key, 'p-bob', 'release').ok).toBe(
+        true,
+      );
+      expect(room.floorState()?.speakerId).toBe(paul.id);
+      expect(room.get('p-bob')?.audio).toBe(false);
+    });
+
+    it('l’orateur qui part passe la parole au suivant', () => {
+      const { coordinator, room } = withFloor();
+      coordinator.floorForSelf(group.key, 'p-bob', 'request');
+      coordinator.floorForSelf(group.key, 'p-paul', 'request');
+      coordinator.leave(group.key, 'p-bob');
+      expect(room.floorState()?.speakerId).toBe(paul.id);
+    });
+
+    it('un micro bloqué ne demande pas la parole ; la recevoir le réactive', () => {
+      const { coordinator, room, transport } = withFloor();
+      coordinator.mute(room, 'p-bob', alice);
+      expect(coordinator.floorForSelf(group.key, 'p-bob', 'request').ok).toBe(
+        false,
+      );
+
+      coordinator.unmute(room, 'p-bob', alice);
+      coordinator.changeFloor(room, (floor) => floor.give(bob.id));
+      expect(transport.unmuted).toHaveBeenCalled();
+      expect(room.floorState()?.speakerId).toBe(bob.id);
+    });
+
+    it('désactivé, chacun reprend la main sur son micro', () => {
+      const { coordinator, room } = withFloor();
+      coordinator.setFloorMode(room, false, alice);
+      expect(room.floorState()).toBeNull();
+      coordinator.setMedia(group.key, 'p-paul', media);
+      expect(room.get('p-paul')?.audio).toBe(true);
     });
   });
 });

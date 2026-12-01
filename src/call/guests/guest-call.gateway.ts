@@ -9,7 +9,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import type { Namespace, Socket } from 'socket.io';
-import type { ChatUser } from '../../chat/chat.types';
+import type { ChatUser, MessageActionAck } from '../../chat/chat.types';
 import { CLIENT_ORIGIN } from '../../config';
 import { CallTransport } from '../call-transport';
 import { CallCoordinator, parseMedia } from '../call.coordinator';
@@ -96,6 +96,7 @@ export class GuestCallGateway
       'call:participants',
       this.coordinator.participants(conversationKey),
     );
+    client.emit('call:floor', this.coordinator.floor(conversationKey));
   }
 
   handleDisconnect(client: GuestSocket) {
@@ -141,6 +142,34 @@ export class GuestCallGateway
     @MessageBody() payload: unknown,
   ) {
     this.coordinator.signal(client.data.conversationKey, client.id, payload);
+  }
+
+  /** Un invité prend part au tour de parole comme tout le monde. */
+  @SubscribeMessage('call:floor-request')
+  handleFloorRequest(@ConnectedSocket() client: GuestSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversationKey,
+      client.id,
+      'request',
+    );
+  }
+
+  @SubscribeMessage('call:floor-cancel')
+  handleFloorCancel(@ConnectedSocket() client: GuestSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversationKey,
+      client.id,
+      'cancel',
+    );
+  }
+
+  @SubscribeMessage('call:floor-release')
+  handleFloorRelease(@ConnectedSocket() client: GuestSocket): MessageActionAck {
+    return this.coordinator.floorForSelf(
+      client.data.conversationKey,
+      client.id,
+      'release',
+    );
   }
 
   @SubscribeMessage('call:react')
