@@ -70,6 +70,36 @@ export class FriendsController {
   }
 
   /**
+   * `POST /friends/:userId/block` : bloque un ami. Vous restez amis, mais
+   * plus rien ne passe entre vous : sa conversation se verrouille des deux
+   * côtés, et un appel en cours prend fin. Il n'en reçoit aucune annonce.
+   */
+  @Post('friends/:userId/block')
+  @HttpCode(204)
+  async block(
+    @Session() session: UserSession,
+    @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+  ): Promise<void> {
+    const me = session.user.id;
+    if (await this.friendsService.block(me, userId)) {
+      this.blockChanged(me, userId, true);
+    }
+  }
+
+  /** `DELETE /friends/:userId/block` : débloque un ami ; tout redevient possible. */
+  @Delete('friends/:userId/block')
+  @HttpCode(204)
+  async unblock(
+    @Session() session: UserSession,
+    @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+  ): Promise<void> {
+    const me = session.user.id;
+    if (await this.friendsService.unblock(me, userId)) {
+      this.blockChanged(me, userId, false);
+    }
+  }
+
+  /**
    * `DELETE /friends/:userId` : retire un ami, refuse ou annule une demande.
    * Les listes des deux personnes se mettent à jour, sans annonce : on ne
    * signale pas un refus.
@@ -94,5 +124,14 @@ export class FriendsController {
       });
     }
     return { relation };
+  }
+
+  /** Les listes des deux se mettent à jour (sans annonce), leur conversation aussi. */
+  private blockChanged(me: string, userId: string, isBlocked: boolean) {
+    this.socialGateway.notifyChange([me, userId]);
+    this.socialEvents.directBlockChanged({
+      conversationKey: directKey(me, userId),
+      isBlocked,
+    });
   }
 }

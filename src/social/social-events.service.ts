@@ -12,6 +12,13 @@ export interface AccessRevoked {
   isGone?: boolean;
 }
 
+/** Deux amis se bloquent ou se débloquent : leur conversation privée change de droits. */
+export interface DirectBlockChanged {
+  conversationKey: string;
+  /** `true` : la communication vient d'être bloquée ; `false` : rétablie. */
+  isBlocked: boolean;
+}
+
 /**
  * Événements internes du module social, écoutés par le chat sans que les
  * deux modules dépendent l'un de l'autre.
@@ -20,6 +27,7 @@ export interface AccessRevoked {
 export class SocialEvents {
   private readonly accessRevokedSubject = new Subject<AccessRevoked>();
   private readonly groupUpdatedSubject = new Subject<string>();
+  private readonly directBlockSubject = new Subject<DirectBlockChanged>();
 
   /** À écouter pour fermer les conversations devenues interdites. */
   readonly accessRevoked$ = this.accessRevokedSubject.asObservable();
@@ -29,6 +37,16 @@ export class SocialEvents {
    * ses conversations ouvertes se mettent à jour.
    */
   readonly groupUpdated$ = this.groupUpdatedSubject.asObservable();
+
+  /**
+   * Blocage posé ou levé entre deux amis : leur conversation ouverte reprend
+   * ses droits, et un appel en cours entre eux prend fin.
+   */
+  readonly directBlockChanged$ = this.directBlockSubject.asObservable();
+
+  directBlockChanged(event: DirectBlockChanged) {
+    this.directBlockSubject.next(event);
+  }
 
   revokeAccess(event: AccessRevoked) {
     this.accessRevokedSubject.next(event);

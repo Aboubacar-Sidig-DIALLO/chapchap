@@ -1,5 +1,6 @@
 import type { GroupRole as StoredRole } from '../generated/prisma/client';
 import type {
+  Blocking,
   ConversationRights,
   GroupAction,
   GroupPermissions,
@@ -36,6 +37,25 @@ export const DIRECT_RIGHTS: ConversationRights = {
   moderate: false,
   restrictions: NO_RESTRICTION,
 };
+
+/**
+ * Entre amis, selon le blocage : libres, ou rien de possible, dans un sens
+ * comme dans l'autre (`blocking` : je l'ai bloqué ; `blocked` : lui).
+ */
+export function directRights(blocking: Blocking | null): ConversationRights {
+  if (!blocking) return DIRECT_RIGHTS;
+  const restriction = blocking === 'by-me' ? 'blocking' : 'blocked';
+  return {
+    moderate: false,
+    restrictions: { write: restriction, voice: restriction, call: restriction },
+  };
+}
+
+/** La communication est-elle bloquée entre amis (dans un sens ou dans l'autre) ? */
+export function isBlocked(rights: ConversationRights | null): boolean {
+  const restriction = rights?.restrictions.write;
+  return restriction === 'blocking' || restriction === 'blocked';
+}
 
 /** Colonnes de `Group` : ce que les simples membres peuvent faire. */
 interface StoredGroupPermissions {
@@ -162,15 +182,23 @@ const RESTRICTION_MESSAGES: Record<GroupAction, Record<Restriction, string>> = {
   write: {
     group: 'Seuls les administrateurs peuvent écrire dans ce groupe',
     personal: 'Vous ne pouvez plus écrire dans ce groupe',
+    blocking: 'Vous avez bloqué cette personne : débloquez-la pour lui écrire',
+    blocked: 'Vous ne pouvez pas écrire à cette personne pour le moment',
   },
   voice: {
     group:
       'Seuls les administrateurs peuvent envoyer des vocaux dans ce groupe',
     personal: 'Vous ne pouvez plus envoyer de vocaux dans ce groupe',
+    blocking:
+      'Vous avez bloqué cette personne : débloquez-la pour lui envoyer un vocal',
+    blocked:
+      'Vous ne pouvez pas envoyer de vocal à cette personne pour le moment',
   },
   call: {
     group: 'Seuls les administrateurs peuvent lancer un appel dans ce groupe',
     personal: "Vous ne pouvez plus lancer d'appel dans ce groupe",
+    blocking: 'Vous avez bloqué cette personne : débloquez-la pour l’appeler',
+    blocked: 'Vous ne pouvez pas appeler cette personne pour le moment',
   },
 };
 

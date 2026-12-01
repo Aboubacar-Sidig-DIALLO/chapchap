@@ -5,6 +5,9 @@ import {
   callAuthority,
   canModerateCall,
   canOverrule,
+  DIRECT_RIGHTS,
+  directRights,
+  isBlocked,
   confirmsGroupName,
   restrictionError,
   rightsOf,
@@ -155,6 +158,25 @@ describe('group rights', () => {
       expect(canOverrule('admin', 'host')).toBe(true);
       expect(canOverrule('owner', 'admin')).toBe(true);
       expect(canOverrule('member', 'member')).toBe(false);
+    });
+  });
+
+  describe('blocage entre amis', () => {
+    it("laisse tout passer quand personne n'a bloqué l'autre", () => {
+      expect(directRights(null)).toBe(DIRECT_RIGHTS);
+      expect(isBlocked(DIRECT_RIGHTS)).toBe(false);
+    });
+
+    it('coupe tout, dans les deux sens, avec la raison propre à chacun', () => {
+      const mine = directRights('by-me');
+      const theirs = directRights('by-them');
+      expect(isBlocked(mine)).toBe(true);
+      expect(isBlocked(theirs)).toBe(true);
+      expect(restrictionError(mine, ['write'])).toMatch(/débloquez-la/);
+      expect(restrictionError(theirs, ['call'])).toBe(
+        'Vous ne pouvez pas appeler cette personne pour le moment',
+      );
+      expect(restrictionError(theirs, ['voice'])).not.toBeNull();
     });
   });
 });

@@ -50,6 +50,11 @@ export interface Friend extends PublicUser {
   presence: Presence;
   /** Appel en cours dans votre conversation avec lui. */
   call: OngoingCall | null;
+  /**
+   * La communication est bloquée entre vous (par vous, ou par lui) : vous
+   * restez amis, mais rien ne passe ; `null` sinon.
+   */
+  blocking: Blocking | null;
 }
 
 /** Un utilisateur arrive ou quitte l'application. */
@@ -82,7 +87,16 @@ export type GroupPermissions = Record<GroupAction, boolean>;
  * Pourquoi une action est interdite : réservée aux administrateurs pour tout
  * le groupe (`group`), ou retirée à ce membre en particulier (`personal`).
  */
-export type Restriction = 'group' | 'personal';
+export type Restriction =
+  | 'group'
+  | 'personal'
+  /** Entre amis : je l'ai bloqué. */
+  | 'blocking'
+  /** Entre amis : il m'a bloqué. */
+  | 'blocked';
+
+/** Qui a bloqué l'autre, entre deux amis : moi (`by-me`), ou lui. */
+export type Blocking = 'by-me' | 'by-them';
 
 /** Ce qu'un utilisateur peut faire dans une conversation. */
 export interface ConversationRights {

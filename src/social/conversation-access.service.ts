@@ -6,13 +6,13 @@ import {
 } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
 import {
-  DIRECT_RIGHTS,
+  directRights,
   groupPermissions,
   memberPermissions,
   rightsOf,
   roleOf,
 } from './group-rights';
-import type { ConversationRights, GroupRole } from './social.types';
+import type { Blocking, ConversationRights, GroupRole } from './social.types';
 import { pairOf } from './social.utils';
 
 /** Conversation demandée par le client (il ne fabrique jamais lui-même la clé). */
@@ -124,10 +124,17 @@ function memberRights(group: GroupRow, member: MemberRow) {
   );
 }
 
+/** L'autre côté d'un blocage : ce que je vis, vu par mon ami. */
+function seenByOther(blocking: Blocking | null): Blocking | null {
+  if (!blocking) return null;
+  return blocking === 'by-me' ? 'by-them' : 'by-me';
+}
+
 /**
  * Qui peut parler où, et comment : une conversation privée exige d'être
- * amis ; une conversation de groupe, d'en être membre, avec les droits que
- * lui laissent son rôle et les restrictions du propriétaire.
+ * amis, et qu'aucun des deux n'ait bloqué l'autre ; une conversation de
+ * groupe, d'en être membre, avec les droits que lui laissent son rôle et
+ * les restrictions du propriétaire.
  */
 @Injectable()
 export class ConversationAccessService {
@@ -146,6 +153,7 @@ export class ConversationAccessService {
           select: { name: true },
         });
         if (!friend) return null;
+        const blocking = await this.blocking(userId, ref.userId);
         return {
           key: directKey(userId, ref.userId),
           type: 'direct',
@@ -153,8 +161,8 @@ export class ConversationAccessService {
           photoUrl: null,
           memberIds: [userId, ref.userId],
           rightsByUser: {
-            [userId]: DIRECT_RIGHTS,
-            [ref.userId]: DIRECT_RIGHTS,
+            [userId]: directRights(blocking),
+            [ref.userId]: directRights(seenByOther(blocking)),
           },
           rolesByUser: { [userId]: 'member', [ref.userId]: 'member' },
           friendId: ref.userId,
@@ -213,8 +221,9 @@ export class ConversationAccessService {
     conversation: Conversation,
   ): Promise<ConversationRights | null> {
     if (conversation.friendId) {
-      const isFriend = await this.areFriends(userId, conversation.friendId);
-      return isFriend ? DIRECT_RIGHTS : null;
+      const { friendId } = conversation;
+      if (!(await this.areFriends(userId, friendId))) return null;
+      return directRights(await this.blocking(userId, friendId));
     }
     if (!conversation.groupId) return null;
 
@@ -226,6 +235,21 @@ export class ConversationAccessService {
       },
     });
     return member ? memberRights(member.group, member) : null;
+  }
+
+  /** Qui a bloqué l'autre entre `userId` et `otherId` (lui d'abord) ; `null` : personne. */
+  async blocking(userId: string, otherId: string): Promise<Blocking | null> {
+    const blocks = await this.prisma.userBlock.findMany({
+      where: {
+        OR: [
+          { blockerId: userId, blockedId: otherId },
+          { blockerId: otherId, blockedId: userId },
+        ],
+      },
+      select: { blockerId: true },
+    });
+    if (blocks.some((block) => block.blockerId === userId)) return 'by-me';
+    return blocks.length > 0 ? 'by-them' : null;
   }
 
   private async areFriends(userId: string, otherId: string) {

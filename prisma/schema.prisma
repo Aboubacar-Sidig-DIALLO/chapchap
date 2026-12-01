@@ -44,6 +44,8 @@ model User {
   ownedGroups              Group[]
   groupInvitationsReceived GroupInvitation[] @relation("GroupInvitationInvitee")
   groupInvitationsSent     GroupInvitation[] @relation("GroupInvitationInviter")
+  blocksMade               UserBlock[]       @relation("UserBlockBlocker")
+  blocksReceived           UserBlock[]       @relation("UserBlockBlocked")
 
   pushSubscriptions PushSubscription[]
   quietMode         QuietMode?
@@ -160,6 +162,22 @@ model Friendship {
   @@unique([userAId, userBId])
   @@index([userBId])
   @@map("friendship")
+}
+
+/// `blockerId` a bloqué son ami `blockedId` : ils restent amis, mais plus rien ne passe
+/// entre eux, dans un sens comme dans l'autre (messages, vocaux, appels, talkie…).
+/// Seul `blockerId` peut le débloquer : tout redevient aussitôt possible. Retirer l'ami
+/// efface le blocage avec l'amitié.
+model UserBlock {
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+  blocker   User     @relation("UserBlockBlocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("UserBlockBlocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("user_block")
 }
 
 /// Groupe d'amis. Son propriétaire (au départ, celui qui l'a créé) l'administre :

@@ -26,6 +26,7 @@ import {
 import {
   actionsOfMessage,
   DIRECT_RIGHTS,
+  isBlocked,
   restrictionError,
 } from '../social/group-rights';
 import {
@@ -145,6 +146,10 @@ export class ChatGateway
       ),
       this.socialEvents.groupUpdated$.subscribe(
         (groupId) => void this.refreshGroupConversation(groupId),
+      ),
+      this.socialEvents.directBlockChanged$.subscribe(
+        ({ conversationKey }) =>
+          void this.refreshDirectConversation(conversationKey),
       ),
       this.presence.changes$.subscribe((change) =>
         this.relayFriendPresence(change),
@@ -579,6 +584,10 @@ export class ChatGateway
     if (emoji !== null && !isReactionEmoji(emoji)) return;
     // Le moment lui-même est vérifié par la conversation, qui connaît le vocal.
     if (atMs !== undefined && atMs !== null && typeof atMs !== 'number') return;
+    // Entre amis bloqués, même une réaction ne passe pas.
+    if (isBlocked(rightsIn(client.data.conversation, client.data.user.id))) {
+      return;
+    }
 
     const reactions = this.store(client).setReaction(
       messageId,
@@ -764,6 +773,25 @@ export class ChatGateway
         'conversation:updated',
         conversationInfo(conversation, socket.data.user.id),
       );
+    }
+  }
+
+  /**
+   * Blocage posé ou levé entre deux amis : leurs connexions ouvertes reprennent
+   * leurs droits (relus en base), que leur interface applique aussitôt.
+   */
+  private async refreshDirectConversation(key: string) {
+    const sockets = await this.server.in(key).fetchSockets();
+    for (const socket of sockets) {
+      const { user, conversation } = socket.data;
+      if (!conversation.friendId) continue;
+      const fresh = await this.conversationAccess.open(user.id, {
+        type: 'direct',
+        userId: conversation.friendId,
+      });
+      if (!fresh) continue;
+      socket.data.conversation = fresh;
+      socket.emit('conversation:updated', conversationInfo(fresh, user.id));
     }
   }
 

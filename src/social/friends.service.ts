@@ -16,6 +16,7 @@ import { PresenceService } from './presence.service';
 import { PUBLIC_USER_SELECT, SEARCH_MAX_RESULTS } from './social.constants';
 import { pairOf } from './social.utils';
 import type {
+  Blocking,
   FriendshipChange,
   FriendsOverview,
   PublicUser,
@@ -110,13 +111,25 @@ export class FriendsService {
   /** Amis, demandes reçues et demandes envoyées. */
   async overview(userId: string): Promise<FriendsOverview> {
     const userSelect = { ...PUBLIC_USER_SELECT, lastSeenAt: true } as const;
-    const friendships = await this.prisma.friendship.findMany({
-      where: involving(userId),
-      include: {
-        userA: { select: userSelect },
-        userB: { select: userSelect },
-      },
-    });
+    const [friendships, blocks] = await Promise.all([
+      this.prisma.friendship.findMany({
+        where: involving(userId),
+        include: {
+          userA: { select: userSelect },
+          userB: { select: userSelect },
+        },
+      }),
+      this.prisma.userBlock.findMany({
+        where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
+        select: { blockerId: true, blockedId: true },
+      }),
+    ]);
+    const blockingOf = (otherId: string): Blocking | null => {
+      if (blocks.some((block) => block.blockedId === otherId)) return 'by-me';
+      return blocks.some((block) => block.blockerId === otherId)
+        ? 'by-them'
+        : null;
+    };
 
     const overview: FriendsOverview = {
       friends: [],
@@ -137,6 +150,7 @@ export class FriendsService {
             lastSeenAt: online ? null : (lastSeenAt?.toISOString() ?? null),
           },
           call: this.ongoingCalls.viewFor(directKey(userId, other.id), userId),
+          blocking: blockingOf(other.id),
         });
       } else if (relation === 'incoming') overview.incoming.push(other);
       else overview.outgoing.push(other);
@@ -232,10 +246,44 @@ export class FriendsService {
     userId: string,
     otherId: string,
   ): Promise<FriendshipChange> {
-    const { count } = await this.prisma.friendship.deleteMany({
-      where: pairOf(userId, otherId),
-    });
+    // Plus amis : un blocage entre eux n'a plus d'objet, il part avec l'amitié.
+    const [{ count }] = await this.prisma.$transaction([
+      this.prisma.friendship.deleteMany({ where: pairOf(userId, otherId) }),
+      this.prisma.userBlock.deleteMany({
+        where: blocksBetween(userId, otherId),
+      }),
+    ]);
     return { relation: 'none', changed: count > 0 };
+  }
+
+  /**
+   * `userId` bloque son ami `otherId` : ils restent amis, mais plus rien ne
+   * passe entre eux, dans un sens comme dans l'autre. `false` : il l'était déjà.
+   */
+  async block(userId: string, otherId: string): Promise<boolean> {
+    const friendship = await this.prisma.friendship.findUnique({
+      where: { userAId_userBId: pairOf(userId, otherId) },
+      select: { status: true },
+    });
+    if (friendship?.status !== FriendshipStatus.ACCEPTED) {
+      throw new BadRequestException('Vous ne pouvez bloquer que vos amis');
+    }
+    const { count } = await this.prisma.userBlock.createMany({
+      data: [{ blockerId: userId, blockedId: otherId }],
+      skipDuplicates: true,
+    });
+    return count > 0;
+  }
+
+  /**
+   * `userId` débloque `otherId` : leur amitié reprend comme avant.
+   * `false` : il ne l'avait pas bloqué.
+   */
+  async unblock(userId: string, otherId: string): Promise<boolean> {
+    const { count } = await this.prisma.userBlock.deleteMany({
+      where: { blockerId: userId, blockedId: otherId },
+    });
+    return count > 0;
   }
 
   /** `true` si tous les `otherIds` sont amis avec `userId`. */
@@ -251,6 +299,16 @@ export class FriendsService {
     });
     return count === otherIds.length;
   }
+}
+
+/** Les blocages entre deux personnes, dans un sens comme dans l'autre. */
+function blocksBetween(userId: string, otherId: string) {
+  return {
+    OR: [
+      { blockerId: userId, blockedId: otherId },
+      { blockerId: otherId, blockedId: userId },
+    ],
+  };
 }
 
 function isUniqueViolation(error: unknown) {

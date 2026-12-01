@@ -130,6 +130,14 @@ export class CallGateway
     this.subscription = this.socialEvents.groupUpdated$.subscribe(
       (groupId) => void this.followGroup(groupId),
     );
+    // Deux amis se bloquent : leur appel s'arrête aussitôt, pour les deux.
+    this.subscription.add(
+      this.socialEvents.directBlockChanged$.subscribe(
+        ({ conversationKey, isBlocked }) => {
+          if (isBlocked) this.coordinator.endCall(conversationKey);
+        },
+      ),
+    );
   }
 
   onModuleDestroy() {

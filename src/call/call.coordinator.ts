@@ -302,6 +302,12 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     this.end(room);
   }
 
+  /** Termine l'appel en cours dans la conversation `key`, s'il y en a un (ex. amis qui se bloquent). */
+  endCall(key: string) {
+    const room = this.callService.find(key);
+    if (room) this.end(room);
+  }
+
   /** Après un départ : entre amis, ou sans plus aucun membre, l'appel prend fin. */
   private afterDeparture(room: CallRoom) {
     if (room.isDirect || !room.hasMembers()) this.end(room);
