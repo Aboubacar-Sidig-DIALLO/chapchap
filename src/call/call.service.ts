@@ -1,10 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import type { ChatUser } from '../chat/chat.types';
 import type { Conversation } from '../social/conversation-access.service';
+import type { CallRole } from '../social/group-rights';
 import type { CallMedia, CallParticipant, CallSummary } from './call.types';
 
 /** Au-delà, la connexion en maillage (chacun envoie à chacun) sature les réseaux mobiles. */
 export const MAX_GROUP_CALL_PARTICIPANTS = 8;
+
+/** Un membre qu'on vient de faire sonner ne resonne pas avant ce délai : pas de harcèlement. */
+export const RING_AGAIN_AFTER_MS = 30_000;
+
+/** Un participant tel que la salle le garde : son rôle se déduit du groupe, à jour. */
+type StoredParticipant = Omit<CallParticipant, 'role' | 'micLockedBy'>;
 
 /** Ce que l'on retient d'un appel en cours, pour sa trace. */
 interface CallHistory {
@@ -23,12 +30,34 @@ interface CallHistory {
  * Entre amis, c'est un appel à deux : l'un appelle, l'autre répond ou refuse,
  * et il prend fin dès que l'un des deux raccroche. En groupe, c'est un direct
  * ouvert : chacun entre et sort quand il veut, le dernier à partir le clôt.
+ * Le propriétaire et les administrateurs peuvent en retirer quelqu'un, qui
+ * n'y revient pas tant qu'il dure.
  */
 export class CallRoom {
-  private readonly participants = new Map<string, CallParticipant>();
+  private readonly participants = new Map<string, StoredParticipant>();
   private history: CallHistory | null = null;
+  /** Retirés par un propriétaire ou administrateur : pas de retour avant la fin de l'appel. */
+  private readonly removedUserIds = new Set<string>();
+  /**
+   * Micros coupés par un propriétaire ou administrateur, par utilisateur (et
+   * qui l'a fait) : ils le restent, même en revenant ou d'un autre onglet,
+   * jusqu'à ce que l'un d'eux les réactive.
+   */
+  private readonly micLocks = new Map<string, ChatUser>();
+  /** Quand chaque membre a été invité à sonner pour la dernière fois (ms). */
+  private readonly rungAt = new Map<string, number>();
 
-  constructor(readonly conversation: Conversation) {}
+  constructor(private current: Conversation) {}
+
+  /** La conversation, telle qu'au dernier changement du groupe (membres, rôles). */
+  get conversation(): Conversation {
+    return this.current;
+  }
+
+  /** Le groupe a changé : les rôles affichés et vérifiés suivent. */
+  updateConversation(conversation: Conversation) {
+    if (conversation.key === this.key) this.current = conversation;
+  }
 
   get key(): string {
     return this.conversation.key;
@@ -40,7 +69,9 @@ export class CallRoom {
   }
 
   list(): CallParticipant[] {
-    return [...this.participants.values()];
+    return [...this.participants.values()].map((participant) =>
+      this.withRole(participant),
+    );
   }
 
   has(peerId: string): boolean {
@@ -48,7 +79,8 @@ export class CallRoom {
   }
 
   get(peerId: string): CallParticipant | undefined {
-    return this.participants.get(peerId);
+    const participant = this.participants.get(peerId);
+    return participant && this.withRole(participant);
   }
 
   /** Au moins un membre de la conversation est là : sans eux, les invités ne restent pas. */
@@ -109,6 +141,8 @@ export class CallRoom {
       peerId,
       user,
       ...media,
+      // Micro bloqué : il entre micro coupé.
+      audio: media.audio && !this.micLocks.has(user.id),
       joinedAt: this.participants.get(peerId)?.joinedAt ?? now,
     });
     return others;
@@ -117,6 +151,54 @@ export class CallRoom {
   /** `true` si le participant était dans l'appel. */
   leave(peerId: string): boolean {
     return this.participants.delete(peerId);
+  }
+
+  /** Retire le participant, et l'empêche de revenir tant que l'appel dure. */
+  remove(peerId: string): boolean {
+    const participant = this.participants.get(peerId);
+    if (!participant) return false;
+    this.removedUserIds.add(participant.user.id);
+    return this.leave(peerId);
+  }
+
+  /**
+   * Coupe et bloque le micro du participant (`by` : qui l'a fait).
+   * `true` si quelque chose a changé.
+   */
+  lockMic(peerId: string, by: ChatUser): boolean {
+    const participant = this.participants.get(peerId);
+    if (!participant || this.micLocks.has(participant.user.id)) return false;
+    this.micLocks.set(participant.user.id, by);
+    this.participants.set(peerId, { ...participant, audio: false });
+    return true;
+  }
+
+  /** Débloque le micro du participant ; `true` s'il était bloqué. */
+  unlockMic(peerId: string): boolean {
+    const participant = this.participants.get(peerId);
+    return participant ? this.micLocks.delete(participant.user.id) : false;
+  }
+
+  /**
+   * Peut-on faire sonner `userId` pour cet appel ? Pas s'il y est déjà, s'il
+   * en a été retiré, ou s'il vient de sonner.
+   */
+  canRing(userId: string, now = Date.now()): boolean {
+    const rungAt = this.rungAt.get(userId);
+    return (
+      !this.hasUser(userId) &&
+      !this.isRemoved(userId) &&
+      (rungAt === undefined || now - rungAt >= RING_AGAIN_AFTER_MS)
+    );
+  }
+
+  markRung(userIds: string[], now = Date.now()) {
+    for (const userId of userIds) this.rungAt.set(userId, now);
+  }
+
+  /** A-t-il été retiré de cet appel ? */
+  isRemoved(userId: string): boolean {
+    return this.removedUserIds.has(userId);
   }
 
   /** Fin de l'appel pour tous : retire chacun et retourne ceux qui y étaient encore. */
@@ -131,9 +213,13 @@ export class CallRoom {
     if (this.history) this.history.declined = true;
   }
 
-  /** `true` si quelque chose a changé. */
-  setMedia(peerId: string, media: CallMedia): boolean {
+  /** `true` si quelque chose a changé. Un micro bloqué reste coupé, quoi qu'il demande. */
+  setMedia(peerId: string, requested: CallMedia): boolean {
     const participant = this.participants.get(peerId);
+    const media =
+      participant && this.micLocks.has(participant.user.id)
+        ? { ...requested, audio: false }
+        : requested;
     if (
       !participant ||
       (participant.audio === media.audio && participant.video === media.video)
@@ -145,6 +231,19 @@ export class CallRoom {
     return true;
   }
 
+  private withRole(participant: StoredParticipant): CallParticipant {
+    return {
+      ...participant,
+      role: this.roleOf(participant.user),
+      micLockedBy: this.micLocks.get(participant.user.id) ?? null,
+    };
+  }
+
+  private roleOf(user: ChatUser): CallRole {
+    if (user.isGuest) return 'guest';
+    return this.current.rolesByUser[user.id] ?? 'member';
+  }
+
   /**
    * Si plus personne n'est dans l'appel, le clôt et renvoie sa trace (une
    * seule fois) ; sinon `null`.
@@ -154,6 +253,10 @@ export class CallRoom {
 
     const { startedAt, answeredAt, users, hadVideo, declined } = this.history;
     this.history = null;
+    // Un nouvel appel repart de zéro : chacun peut y entrer.
+    this.removedUserIds.clear();
+    this.micLocks.clear();
+    this.rungAt.clear();
     const endedAt = new Date().toISOString();
     // Entre amis, seule compte la conversation : la sonnerie n'en fait pas partie.
     const from = this.isDirect ? answeredAt : startedAt;

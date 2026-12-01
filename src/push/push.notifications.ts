@@ -1,5 +1,6 @@
 import type { ChatMessage, ViewOnceKind } from '../chat/chat.types';
 import type {
+  CallInvite,
   ConversationTarget,
   PublicUser,
   SocialNotice,
@@ -109,7 +110,7 @@ export function messageNotification(
 
 export function callNotification(
   target: ConversationTarget,
-  startedBy: PublicUser,
+  { by, reason }: Omit<CallInvite, 'conversation'>,
   createdAt: string,
 ): PushNotification {
   const { key, url } = conversationOf(target);
@@ -119,10 +120,13 @@ export function callNotification(
     ...(target.type === 'group'
       ? {
           title: target.groupName,
-          body: `${startedBy.name} a lancé un direct · touchez pour rejoindre`,
+          body:
+            reason === 'invited'
+              ? `${by.name} vous invite au direct · touchez pour rejoindre`
+              : `${by.name} a lancé un direct · touchez pour rejoindre`,
         }
       : {
-          title: `${startedBy.name} vous appelle`,
+          title: `${by.name} vous appelle`,
           body: 'Touchez pour répondre',
         }),
     url: FRONT_ROUTES.joinCall(url),

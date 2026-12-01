@@ -7,6 +7,7 @@ const direct: Conversation = {
   title: 'Bob',
   photoUrl: null,
   rightsByUser: {},
+  rolesByUser: {},
   memberIds: ['ana', 'bob'],
   friendId: 'bob',
 };
@@ -16,6 +17,7 @@ const group: Conversation = {
   title: 'Café',
   photoUrl: null,
   rightsByUser: {},
+  rolesByUser: {},
   memberIds: ['ana', 'bob', 'cleo'],
   groupId: 'g1',
 };

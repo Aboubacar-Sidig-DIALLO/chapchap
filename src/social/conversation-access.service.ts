@@ -12,7 +12,7 @@ import {
   rightsOf,
   roleOf,
 } from './group-rights';
-import type { ConversationRights } from './social.types';
+import type { ConversationRights, GroupRole } from './social.types';
 import { pairOf } from './social.utils';
 
 /** Conversation demandée par le client (il ne fabrique jamais lui-même la clé). */
@@ -36,6 +36,11 @@ export interface Conversation {
    * sont relus en base (`ConversationAccessService.rights`).
    */
   rightsByUser: Record<string, ConversationRights>;
+  /**
+   * Rôle de chaque membre (entre amis : simples membres), à l'ouverture puis
+   * à chaque changement du groupe. Relu en base avant toute action qui en dépend.
+   */
+  rolesByUser: Record<string, GroupRole>;
   /** Ami concerné (conversation `direct`). */
   friendId?: string;
   /** Groupe concerné (conversation `group`). */
@@ -151,6 +156,7 @@ export class ConversationAccessService {
             [userId]: DIRECT_RIGHTS,
             [ref.userId]: DIRECT_RIGHTS,
           },
+          rolesByUser: { [userId]: 'member', [ref.userId]: 'member' },
           friendId: ref.userId,
         };
       }
@@ -180,8 +186,10 @@ export class ConversationAccessService {
     if (!group) return null;
 
     const rightsByUser: Record<string, ConversationRights> = {};
+    const rolesByUser: Record<string, GroupRole> = {};
     for (const member of group.members) {
       rightsByUser[member.userId] = memberRights(group, member);
+      rolesByUser[member.userId] = roleOf(group.ownerId, member);
     }
     return {
       key: groupKey(groupId),
@@ -190,6 +198,7 @@ export class ConversationAccessService {
       photoUrl: GroupPhotosService.url(group.photo),
       memberIds: group.members.map((member) => member.userId),
       rightsByUser,
+      rolesByUser,
       groupId,
     };
   }

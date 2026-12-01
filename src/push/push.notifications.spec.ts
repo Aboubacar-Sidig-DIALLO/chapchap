@@ -75,10 +75,23 @@ describe('notifications', () => {
   });
 
   it('fait rejoindre l’appel au toucher', () => {
-    expect(callNotification(direct, ana, at)).toMatchObject({
+    expect(
+      callNotification(direct, { by: ana, reason: 'started' }, at),
+    ).toMatchObject({
       kind: 'call',
       title: 'Ana vous appelle',
       url: '/amis/ana?rejoindre=appel',
+    });
+  });
+
+  it('dit qui vous invite dans un direct de groupe déjà lancé', () => {
+    expect(
+      callNotification(group, { by: ana, reason: 'invited' }, at),
+    ).toMatchObject({
+      kind: 'call',
+      title: 'Famille',
+      body: 'Ana vous invite au direct · touchez pour rejoindre',
+      url: '/groupes/g1?rejoindre=appel',
     });
   });
 

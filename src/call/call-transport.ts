@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Namespace, Server } from 'socket.io';
 import type { ChatMessage } from '../chat/chat.types';
 import type {
+  CallModeration,
   CallParticipant,
   CallReaction,
   CallServerEvents,
@@ -69,10 +70,26 @@ export class CallTransport {
     this.guests?.in(key).disconnectSockets(true);
   }
 
-  /** Retire un invité : il en est prévenu, puis sa connexion se ferme. */
-  removeGuest(peerId: string) {
-    const socket = this.guests?.sockets.get(peerId);
-    socket?.emit('call:removed');
-    socket?.disconnect(true);
+  /** Un propriétaire ou administrateur a coupé (et bloqué) le micro de ce participant. */
+  muted(peerId: string, moderation: CallModeration) {
+    this.members?.to(peerId).emit('call:muted', moderation);
+    this.guests?.to(peerId).emit('call:muted', moderation);
+  }
+
+  /** Un propriétaire ou administrateur a réactivé le micro de ce participant. */
+  unmuted(peerId: string, moderation: CallModeration) {
+    this.members?.to(peerId).emit('call:unmuted', moderation);
+    this.guests?.to(peerId).emit('call:unmuted', moderation);
+  }
+
+  /**
+   * Ce participant est retiré de l'appel : il en est prévenu. Un membre garde
+   * sa connexion (c'est aussi celle du chat) ; celle d'un invité se ferme.
+   */
+  removed(peerId: string, moderation: CallModeration) {
+    this.members?.to(peerId).emit('call:removed', moderation);
+    const guest = this.guests?.sockets.get(peerId);
+    guest?.emit('call:removed', moderation);
+    guest?.disconnect(true);
   }
 }

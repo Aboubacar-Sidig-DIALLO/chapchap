@@ -1,5 +1,6 @@
 import type { ReactionEmoji } from '../chat/chat.constants';
 import type { ChatUser } from '../chat/chat.types';
+import type { CallRole } from '../social/group-rights';
 
 /** Ce qu'un participant partage : son micro (non coupé) et sa caméra. */
 export interface CallMedia {
@@ -14,6 +15,16 @@ export interface CallMedia {
 export interface CallParticipant extends CallMedia {
   peerId: string;
   user: ChatUser;
+  /**
+   * Sa place dans le groupe (ou invité) : qui peut couper son micro ou le
+   * retirer (`canModerateCall`). Entre amis : `member`.
+   */
+  role: CallRole;
+  /**
+   * Micro coupé par un propriétaire ou administrateur (qui) : seuls eux
+   * peuvent le réactiver. `null` : chacun gère son micro.
+   */
+  micLockedBy: ChatUser | null;
   /** Date ISO 8601 d'arrivée dans le direct. */
   joinedAt: string;
 }
@@ -47,6 +58,10 @@ export interface CallReaction {
   emoji: ReactionEmoji;
 }
 
+/** Réponse à « faire sonner des membres » : ceux chez qui ça sonne vraiment. */
+export type CallRingAck =
+  { ok: true; rungIds: string[] } | { ok: false; error: string };
+
 export type CallJoinAck =
   { ok: true; participants: CallParticipant[] } | { ok: false; error: string };
 
@@ -56,10 +71,24 @@ export interface CallServerEvents {
   'call:ended': () => void;
   'call:signal': (signal: CallSignal) => void;
   'call:reaction': (reaction: CallReaction) => void;
+  /**
+   * `by` (propriétaire ou administrateur) a coupé votre micro : il reste
+   * bloqué jusqu'à ce que le propriétaire ou un administrateur le réactive.
+   */
+  'call:muted': (event: CallModeration) => void;
+  /** `by` a réactivé votre micro : il est de nouveau ouvert, et à vous. */
+  'call:unmuted': (event: CallModeration) => void;
+  /**
+   * `by` vous a retiré de l'appel : vous n'y revenez pas tant qu'il dure.
+   * Un invité perd aussi sa connexion.
+   */
+  'call:removed': (event: CallModeration) => void;
 }
 
-/** Espace `/call-guests` : un invité peut, en plus, être retiré de l'appel. */
-export interface GuestServerEvents extends CallServerEvents {
-  /** Un administrateur vous a retiré de l'appel : la connexion va se fermer. */
-  'call:removed': () => void;
+/** Qui, parmi le propriétaire et les administrateurs, a agi sur vous pendant l'appel. */
+export interface CallModeration {
+  by: ChatUser;
 }
+
+/** Espace `/call-guests` : mêmes événements que les membres. */
+export type GuestServerEvents = CallServerEvents;

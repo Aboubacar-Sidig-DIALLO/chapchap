@@ -2,6 +2,7 @@ import {
   actionsOfMessage,
   ALL_ALLOWED,
   canInvite,
+  canModerateCall,
   confirmsGroupName,
   restrictionError,
   rightsOf,
@@ -103,6 +104,28 @@ describe('group rights', () => {
       expect(confirmsGroupName('ete', 'été')).toBe(false);
       expect(confirmsGroupName('', 'Les Copains')).toBe(false);
       expect(confirmsGroupName('', '   ')).toBe(false);
+    });
+  });
+
+  describe('canModerateCall', () => {
+    it("laisse le propriétaire gérer tout le monde dans l'appel", () => {
+      expect(canModerateCall('owner', 'admin')).toBe(true);
+      expect(canModerateCall('owner', 'member')).toBe(true);
+      expect(canModerateCall('owner', 'guest')).toBe(true);
+    });
+
+    it('laisse un administrateur gérer les membres et les invités, pas ses pairs', () => {
+      expect(canModerateCall('admin', 'member')).toBe(true);
+      expect(canModerateCall('admin', 'guest')).toBe(true);
+      expect(canModerateCall('admin', 'admin')).toBe(false);
+      expect(canModerateCall('admin', 'owner')).toBe(false);
+    });
+
+    it("ne donne rien aux membres, aux invités, ni à qui n'est plus là", () => {
+      expect(canModerateCall('member', 'guest')).toBe(false);
+      expect(canModerateCall('guest', 'guest')).toBe(false);
+      expect(canModerateCall(undefined, 'member')).toBe(false);
+      expect(canModerateCall('owner', 'owner')).toBe(false);
     });
   });
 });

@@ -1,3 +1,4 @@
+import type { OnModuleDestroy } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -7,19 +8,30 @@ import {
   SubscribeMessage,
   WebSocketGateway,
 } from '@nestjs/websockets';
+import type { Subscription } from 'rxjs';
 import type { Server, Socket } from 'socket.io';
 import type {
+  ChatUser,
   MessageActionAck,
   ServerToClientEvents,
   SocketData,
 } from '../chat/chat.types';
 import { CLIENT_ORIGIN } from '../config';
-import { ConversationAccessService } from '../social/conversation-access.service';
-import { restrictionError } from '../social/group-rights';
+import {
+  ConversationAccessService,
+  groupKey,
+} from '../social/conversation-access.service';
+import {
+  type CallRole,
+  canModerateCall,
+  restrictionError,
+} from '../social/group-rights';
+import { SocialEvents } from '../social/social-events.service';
+import { GROUP_MAX_MEMBERS } from '../social/social.constants';
 import { CallTransport } from './call-transport';
 import { CallCoordinator, type CallPeer, parseMedia } from './call.coordinator';
-import { CallService } from './call.service';
-import type { CallJoinAck } from './call.types';
+import { type CallRoom, CallService } from './call.service';
+import type { CallJoinAck, CallRingAck } from './call.types';
 import { CallGuestsService } from './guests/call-guests.service';
 
 type CallServer = Server<
@@ -36,6 +48,23 @@ type CallSocket = Socket<
 >;
 
 const NO_ACCESS = "Vous n'avez plus accès à cette conversation";
+const NOT_MODERATOR =
+  'Seuls le propriétaire et les administrateurs peuvent gérer le direct';
+const ALREADY_GONE = 'Cette personne a déjà quitté le direct';
+
+/** Un propriétaire ou administrateur, dans le direct de son groupe, droits relus en base. */
+interface Moderator {
+  room: CallRoom;
+  role: CallRole;
+  /** Sa propre connexion : on n'agit pas sur soi-même (sa touche micro est là pour ça). */
+  peerId: string;
+}
+
+/** Ce qu'un propriétaire ou administrateur fait d'un participant (droits déjà vérifiés). */
+type ModerationAction = (room: CallRoom, peerId: string, by: ChatUser) => void;
+
+type ModeratorCheck =
+  { ok: true; moderator: Moderator } | { ok: false; error: string };
 
 function peerOf(client: CallSocket): CallPeer {
   return { peerId: client.id, user: client.data.user };
@@ -47,23 +76,41 @@ function peerOf(client: CallSocket): CallPeer {
  * est confié à `CallCoordinator`, partagé avec les invités d'un appel de groupe.
  *
  * Lancer un appel peut être réservé aux administrateurs par le propriétaire ;
- * le rejoindre, jamais. Propriétaire et administrateurs peuvent aussi retirer
- * un invité de l'appel.
+ * le rejoindre, jamais. Pendant un direct de groupe, le propriétaire et les
+ * administrateurs le gèrent : faire venir les autres membres, couper un
+ * micro (ou tous), retirer quelqu'un.
+ * Chaque fois, les rôles sont relus en base, et nul n'agit sur plus haut ou
+ * égal à lui (`canModerateCall`).
  */
 @WebSocketGateway({ cors: { origin: CLIENT_ORIGIN, credentials: true } })
 export class CallGateway
-  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+  implements
+    OnGatewayInit,
+    OnGatewayConnection,
+    OnGatewayDisconnect,
+    OnModuleDestroy
 {
+  private subscription?: Subscription;
+
   constructor(
     private readonly callService: CallService,
     private readonly coordinator: CallCoordinator,
     private readonly transport: CallTransport,
     private readonly conversationAccess: ConversationAccessService,
     private readonly callGuests: CallGuestsService,
+    private readonly socialEvents: SocialEvents,
   ) {}
 
   afterInit(server: CallServer) {
     this.transport.attachMembers(server);
+    // Rôles changés en plein direct : ce que chacun peut y faire suit aussitôt.
+    this.subscription = this.socialEvents.groupUpdated$.subscribe(
+      (groupId) => void this.followGroup(groupId),
+    );
+  }
+
+  onModuleDestroy() {
+    this.subscription?.unsubscribe();
   }
 
   /** Chacun voit s'il y a un appel en cours dans sa conversation, même sans y être. */
@@ -136,30 +183,160 @@ export class CallGateway
   }
 
   /**
-   * Retire un invité de l'appel du groupe : propriétaire et administrateurs
-   * seulement (droits relus en base). Il ne peut plus revenir.
+   * Coupe le micro d'un participant (même déjà coupé par lui) et le bloque :
+   * seuls le propriétaire ou un administrateur pourront le réactiver.
    */
-  @SubscribeMessage('call:remove-guest')
-  async handleRemoveGuest(
+  @SubscribeMessage('call:mute')
+  handleMute(
     @ConnectedSocket() client: CallSocket,
     @MessageBody() peerId: unknown,
   ): Promise<MessageActionAck> {
-    if (typeof peerId !== 'string') {
-      return { ok: false, error: 'Invité introuvable' };
+    return this.moderateOne(client, peerId, (room, target, by) =>
+      this.coordinator.mute(room, target, by),
+    );
+  }
+
+  /** Réactive le micro bloqué d'un participant : il se rouvre chez lui. */
+  @SubscribeMessage('call:unmute')
+  handleUnmute(
+    @ConnectedSocket() client: CallSocket,
+    @MessageBody() peerId: unknown,
+  ): Promise<MessageActionAck> {
+    return this.moderateOne(client, peerId, (room, target, by) =>
+      this.coordinator.unmute(room, target, by),
+    );
+  }
+
+  /** Coupe et bloque tous les micros que l'on a le droit de gérer (ni le sien, ni ceux de ses pairs). */
+  @SubscribeMessage('call:mute-all')
+  handleMuteAll(
+    @ConnectedSocket() client: CallSocket,
+  ): Promise<MessageActionAck> {
+    return this.moderateAll(client, (room, target, by) =>
+      this.coordinator.mute(room, target, by),
+    );
+  }
+
+  /** Réactive tous les micros bloqués que l'on a le droit de gérer. */
+  @SubscribeMessage('call:unmute-all')
+  handleUnmuteAll(
+    @ConnectedSocket() client: CallSocket,
+  ): Promise<MessageActionAck> {
+    return this.moderateAll(client, (room, target, by) =>
+      this.coordinator.unmute(room, target, by),
+    );
+  }
+
+  /**
+   * Retire un participant du direct : un membre n'y revient pas tant qu'il
+   * dure ; un invité perd aussi son laissez-passer.
+   */
+  @SubscribeMessage('call:remove')
+  handleRemove(
+    @ConnectedSocket() client: CallSocket,
+    @MessageBody() peerId: unknown,
+  ): Promise<MessageActionAck> {
+    return this.moderateOne(client, peerId, (room, target, by) => {
+      if (!this.callGuests.removeGuest(room, target, by)) {
+        this.coordinator.remove(room, target, by);
+      }
+    });
+  }
+
+  /**
+   * Fait sonner des membres du groupe pour le direct en cours : ils le
+   * rejoignent d'un geste (on ne fait entrer personne de force, son micro est
+   * à lui). Seuls de vrais membres, absents du direct, qui n'en ont pas été
+   * retirés ni n'y ont sonné il y a moins de `RING_AGAIN_AFTER_MS`.
+   */
+  @SubscribeMessage('call:ring')
+  async handleRing(
+    @ConnectedSocket() client: CallSocket,
+    @MessageBody() userIds: unknown,
+  ): Promise<CallRingAck> {
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+    if (
+      !Array.isArray(userIds) ||
+      userIds.length > GROUP_MAX_MEMBERS ||
+      !userIds.every((id): id is string => typeof id === 'string')
+    ) {
+      return { ok: false, error: 'Choisissez les membres à faire venir' };
     }
-    const { user, conversation } = client.data;
-    const rights = await this.conversationAccess.rights(user.id, conversation);
-    if (!rights) return { ok: false, error: NO_ACCESS };
-    if (!rights.moderate) {
+
+    const { room } = check.moderator;
+    const members = new Set(room.conversation.memberIds);
+    const rungIds = [...new Set(userIds)].filter(
+      (id) => members.has(id) && room.canRing(id),
+    );
+    if (rungIds.length === 0) {
       return {
         ok: false,
-        error:
-          'Seuls le propriétaire et les administrateurs peuvent retirer un invité',
+        error: 'Ils sont déjà dans le direct, ou viennent d’être appelés',
       };
     }
-    return this.callGuests.removeGuest(conversation.key, peerId)
-      ? { ok: true }
-      : { ok: false, error: 'Cet invité a déjà quitté l’appel' };
+    this.coordinator.ring(room, rungIds, client.data.user);
+    return { ok: true, rungIds };
+  }
+
+  /** Une action de gestion sur un participant, si l'on a la main sur lui. */
+  private async moderateOne(
+    client: CallSocket,
+    peerId: unknown,
+    action: ModerationAction,
+  ): Promise<MessageActionAck> {
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+    const error = targetError(check.moderator, peerId);
+    if (error) return { ok: false, error };
+
+    action(check.moderator.room, peerId as string, client.data.user);
+    return { ok: true };
+  }
+
+  /** Une action de gestion sur chaque participant dont on a la main (jamais soi-même). */
+  private async moderateAll(
+    client: CallSocket,
+    action: ModerationAction,
+  ): Promise<MessageActionAck> {
+    const check = await this.moderatorOf(client);
+    if (!check.ok) return check;
+
+    const { room, role } = check.moderator;
+    for (const participant of room.list()) {
+      if (canModerateCall(role, participant.role)) {
+        action(room, participant.peerId, client.data.user);
+      }
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Le participant peut-il gérer le direct de son groupe ? Il doit y être, et
+   * y être propriétaire ou administrateur : rôles relus en base, que la salle
+   * reprend au passage (ce que chacun voit reste juste).
+   */
+  private async moderatorOf(client: CallSocket): Promise<ModeratorCheck> {
+    const { user, conversation } = client.data;
+    const room = this.callService.find(conversation.key);
+    if (!conversation.groupId || !room?.has(client.id)) {
+      return { ok: false, error: 'Vous n’êtes pas dans ce direct' };
+    }
+    const fresh = await this.conversationAccess.group(conversation.groupId);
+    const role = fresh?.rolesByUser[user.id];
+    if (!fresh || !role) return { ok: false, error: NO_ACCESS };
+    room.updateConversation(fresh);
+    if (role !== 'owner' && role !== 'admin') {
+      return { ok: false, error: NOT_MODERATOR };
+    }
+    return { ok: true, moderator: { room, role, peerId: client.id } };
+  }
+
+  /** Le groupe a changé : le direct en cours reprend ses rôles. */
+  private async followGroup(groupId: string) {
+    if (!this.callService.find(groupKey(groupId))) return;
+    const conversation = await this.conversationAccess.group(groupId);
+    if (conversation) this.coordinator.updateConversation(conversation);
   }
 
   /**
@@ -174,4 +351,20 @@ export class CallGateway
     if (!rights) return NO_ACCESS;
     return restrictionError(rights, ['call']);
   }
+}
+
+/** Pourquoi ce modérateur ne peut pas agir sur `peerId` ; `null` s'il le peut. */
+function targetError(moderator: Moderator, peerId: unknown): string | null {
+  const { room, role } = moderator;
+  const target = typeof peerId === 'string' ? room.get(peerId) : undefined;
+  if (!target) return ALREADY_GONE;
+  if (target.peerId === moderator.peerId) {
+    return 'Utilisez vos propres commandes du direct';
+  }
+  if (!canModerateCall(role, target.role)) {
+    return target.role === 'owner'
+      ? 'Le propriétaire du groupe ne peut pas être géré'
+      : 'Seul le propriétaire peut agir sur un administrateur';
+  }
+  return null;
 }

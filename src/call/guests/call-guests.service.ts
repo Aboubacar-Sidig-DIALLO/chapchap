@@ -128,16 +128,15 @@ export class CallGuestsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Retire l'invité `peerId` de l'appel `key` (décision d'un modérateur,
+   * Retire l'invité `peerId` de l'appel (décision d'un propriétaire ou administrateur,
    * vérifiée par l'appelant) : il ne peut plus revenir. `false` si ce n'est
    * pas un invité de cet appel.
    */
-  removeGuest(key: string, peerId: string): boolean {
-    const participant = this.callService.find(key)?.get(peerId);
+  removeGuest(room: CallRoom, peerId: string, by: ChatUser): boolean {
+    const participant = room.get(peerId);
     if (!participant?.user.isGuest) return false;
     this.store.revokeGuest(participant.user.id);
-    this.transport.removeGuest(peerId);
-    this.coordinator.leave(key, peerId);
+    this.coordinator.remove(room, peerId, by);
     return true;
   }
 

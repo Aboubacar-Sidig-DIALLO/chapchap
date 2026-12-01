@@ -3,7 +3,7 @@ import type { Conversation } from '../social/conversation-access.service';
 import { OngoingCallsService } from '../social/ongoing-calls.service';
 import type { CallTransport } from './call-transport';
 import { CallCoordinator } from './call.coordinator';
-import { CallService } from './call.service';
+import { CallService, RING_AGAIN_AFTER_MS } from './call.service';
 
 const group: Conversation = {
   key: 'group:g1',
@@ -12,6 +12,7 @@ const group: Conversation = {
   photoUrl: null,
   memberIds: ['alice', 'bob'],
   rightsByUser: {},
+  rolesByUser: { alice: 'owner', bob: 'member' },
   groupId: 'g1',
 };
 const alice = { id: 'alice', name: 'Alice' };
@@ -28,6 +29,9 @@ function setup() {
     reaction: jest.fn(),
     ended: jest.fn(),
     newMessage: jest.fn(),
+    muted: jest.fn(),
+    unmuted: jest.fn(),
+    removed: jest.fn(),
   };
   const coordinator = new CallCoordinator(
     callService,
@@ -99,5 +103,163 @@ describe('CallCoordinator (invités d’un appel de groupe)', () => {
     coordinator.signal(group.key, 'p-paul', { peerId: 'ailleurs', data: {} });
     coordinator.signal(group.key, 'intrus', { peerId: 'p-alice', data: {} });
     expect(transport.signal).not.toHaveBeenCalled();
+  });
+});
+
+describe('CallCoordinator (gestion du direct par le propriétaire et les administrateurs)', () => {
+  it('donne à chaque participant sa place dans le groupe', () => {
+    const { callService, join } = setup();
+    join('p-alice', alice);
+    join('p-bob', bob);
+    join('p-paul', paul);
+    expect(
+      callService
+        .find(group.key)
+        ?.list()
+        .map((p) => p.role),
+    ).toEqual(['owner', 'member', 'guest']);
+  });
+
+  it('coupe un micro : le participant est prévenu, tous le voient coupé', () => {
+    const { coordinator, callService, transport, join } = setup();
+    join('p-alice', alice);
+    join('p-bob', bob);
+    const room = callService.find(group.key)!;
+
+    coordinator.mute(room, 'p-bob', alice);
+    expect(transport.muted).toHaveBeenCalledWith('p-bob', { by: alice });
+    expect(room.get('p-bob')?.audio).toBe(false);
+
+    // Déjà coupé : rien à refaire, personne à prévenir.
+    transport.muted.mockClear();
+    coordinator.mute(room, 'p-bob', alice);
+    expect(transport.muted).not.toHaveBeenCalled();
+  });
+
+  it('retire un membre, qui ne peut plus revenir tant que l’appel dure', () => {
+    const { coordinator, callService, transport, join } = setup();
+    join('p-alice', alice);
+    join('p-bob', bob);
+    const room = callService.find(group.key)!;
+
+    coordinator.remove(room, 'p-bob', alice);
+    expect(transport.removed).toHaveBeenCalledWith('p-bob', { by: alice });
+    expect(room.has('p-bob')).toBe(false);
+    // Depuis un autre onglet non plus.
+    expect(join('p-bob-2', bob)).toEqual({
+      ok: false,
+      error: expect.stringContaining('retiré') as string,
+    });
+  });
+
+  it('le prochain appel repart de zéro : la personne retirée peut y entrer', () => {
+    const { coordinator, callService, join } = setup();
+    join('p-alice', alice);
+    join('p-bob', bob);
+    coordinator.remove(callService.find(group.key)!, 'p-bob', alice);
+    coordinator.leave(group.key, 'p-alice');
+
+    expect(join('p-bob', bob).ok).toBe(true);
+  });
+
+  it('les rôles suivent les changements du groupe', () => {
+    const { coordinator, callService, transport, join } = setup();
+    join('p-alice', alice);
+    join('p-bob', bob);
+    transport.participants.mockClear();
+
+    coordinator.updateConversation({
+      ...group,
+      rolesByUser: { alice: 'owner', bob: 'admin' },
+    });
+    expect(callService.find(group.key)?.get('p-bob')?.role).toBe('admin');
+    expect(transport.participants).toHaveBeenCalled();
+  });
+
+  describe('micro bloqué par le propriétaire ou un administrateur', () => {
+    function inCall() {
+      const ctx = setup();
+      ctx.join('p-alice', alice);
+      ctx.join('p-bob', bob);
+      const room = ctx.callService.find(group.key)!;
+      ctx.coordinator.mute(room, 'p-bob', alice);
+      return { ...ctx, room };
+    }
+
+    it('reste coupé : le participant ne peut pas le rallumer lui-même', () => {
+      const { coordinator, room } = inCall();
+      expect(room.get('p-bob')?.micLockedBy).toEqual(alice);
+
+      coordinator.setMedia(group.key, 'p-bob', { audio: true, video: true });
+      // La caméra reste à lui ; le micro, non.
+      expect(room.get('p-bob')).toMatchObject({ audio: false, video: true });
+    });
+
+    it('reste coupé en revenant, ou depuis un autre onglet', () => {
+      const { coordinator, room, join } = inCall();
+      coordinator.leave(group.key, 'p-bob');
+      join('p-bob-2', bob);
+      expect(room.get('p-bob-2')).toMatchObject({
+        audio: false,
+        micLockedBy: alice,
+      });
+    });
+
+    it('seuls eux le réactivent : le participant est prévenu et retrouve la main', () => {
+      const { coordinator, room, transport } = inCall();
+      coordinator.unmute(room, 'p-bob', alice);
+      expect(transport.unmuted).toHaveBeenCalledWith('p-bob', { by: alice });
+      expect(room.get('p-bob')?.micLockedBy).toBeNull();
+
+      coordinator.setMedia(group.key, 'p-bob', { audio: true, video: false });
+      expect(room.get('p-bob')?.audio).toBe(true);
+
+      // Rien à réactiver : personne à prévenir.
+      transport.unmuted.mockClear();
+      coordinator.unmute(room, 'p-bob', alice);
+      expect(transport.unmuted).not.toHaveBeenCalled();
+    });
+
+    it('le prochain appel repart micro libre', () => {
+      const { coordinator, callService, join } = inCall();
+      coordinator.leave(group.key, 'p-bob');
+      coordinator.leave(group.key, 'p-alice');
+
+      join('p-bob', bob);
+      expect(callService.find(group.key)?.get('p-bob')).toMatchObject({
+        audio: true,
+        micLockedBy: null,
+      });
+    });
+  });
+
+  describe('faire venir les autres membres', () => {
+    function inCall() {
+      const ctx = setup();
+      ctx.join('p-alice', alice);
+      const room = ctx.callService.find(group.key)!;
+      return { ...ctx, room };
+    }
+
+    it('fait sonner les absents, pas ceux qui sont déjà là', () => {
+      const { room } = inCall();
+      expect(room.canRing('bob')).toBe(true);
+      expect(room.canRing('alice')).toBe(false);
+    });
+
+    it('ne refait pas sonner aussitôt la même personne', () => {
+      const { coordinator, room } = inCall();
+      coordinator.ring(room, ['bob'], alice);
+      const now = Date.now();
+      expect(room.canRing('bob', now + 1_000)).toBe(false);
+      expect(room.canRing('bob', now + RING_AGAIN_AFTER_MS)).toBe(true);
+    });
+
+    it('ne fait pas revenir quelqu’un qui en a été retiré', () => {
+      const { coordinator, room, join } = inCall();
+      join('p-bob', bob);
+      coordinator.remove(room, 'p-bob', alice);
+      expect(room.canRing('bob')).toBe(false);
+    });
   });
 });

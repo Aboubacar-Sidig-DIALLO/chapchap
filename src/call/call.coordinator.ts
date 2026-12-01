@@ -11,6 +11,7 @@ import type { ChatUser } from '../chat/chat.types';
 import { recipientsOf } from '../chat/message-audience';
 import type { Conversation } from '../social/conversation-access.service';
 import { OngoingCallsService } from '../social/ongoing-calls.service';
+import { toPublicUser } from '../social/social.utils';
 import { CallTransport } from './call-transport';
 import {
   CallService,
@@ -51,7 +52,9 @@ export function parseMedia(value: unknown): CallMedia {
  *   deux dès que l'un raccroche.
  * - En groupe : un direct ouvert, que chaque membre rejoint ou quitte
  *   librement. Les invités n'y restent pas seuls : quand le dernier membre
- *   part, l'appel prend fin pour tous.
+ *   part, l'appel prend fin pour tous. Le propriétaire et les administrateurs
+ *   peuvent y couper un micro ou en retirer quelqu'un (droits vérifiés par
+ *   l'appelant, `CallGateway`).
  */
 @Injectable()
 export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
@@ -104,9 +107,48 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
    */
   leave(key: string, peerId: string) {
     const room = this.callService.find(key);
-    if (!room?.leave(peerId)) return;
-    if (room.isDirect || !room.hasMembers()) this.end(room);
-    else this.refresh(room);
+    if (room?.leave(peerId)) this.afterDeparture(room);
+  }
+
+  /**
+   * Coupe et bloque le micro d'un participant : il est prévenu, et seuls le
+   * propriétaire ou un administrateur pourront le réactiver.
+   */
+  mute(room: CallRoom, peerId: string, by: ChatUser) {
+    if (!room.lockMic(peerId, by)) return;
+    this.transport.muted(peerId, { by });
+    this.broadcastParticipants(room);
+  }
+
+  /** Réactive le micro bloqué d'un participant : il est prévenu, et son micro se rouvre. */
+  unmute(room: CallRoom, peerId: string, by: ChatUser) {
+    if (!room.unlockMic(peerId)) return;
+    this.transport.unmuted(peerId, { by });
+    this.broadcastParticipants(room);
+  }
+
+  /** Retire un participant de l'appel : il est prévenu, et n'y revient pas tant qu'il dure. */
+  remove(room: CallRoom, peerId: string, by: ChatUser) {
+    if (!room.remove(peerId)) return;
+    this.transport.removed(peerId, { by });
+    this.afterDeparture(room);
+  }
+
+  /**
+   * Fait sonner ces membres pour le direct en cours (droits et membres déjà
+   * vérifiés par l'appelant) : sur leur accueil, et par notification.
+   */
+  ring(room: CallRoom, userIds: string[], by: ChatUser) {
+    room.markRung(userIds);
+    this.ongoingCalls.invite(room.conversation, userIds, toPublicUser(by));
+  }
+
+  /** Le groupe a changé (rôles, membres) : l'appel en cours suit, pour tous. */
+  updateConversation(conversation: Conversation) {
+    const room = this.callService.find(conversation.key);
+    if (!room) return;
+    room.updateConversation(conversation);
+    this.broadcastParticipants(room);
   }
 
   /** Micro coupé ou rétabli, caméra allumée ou éteinte. */
@@ -155,6 +197,12 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     }
     room.markDeclined();
     this.end(room);
+  }
+
+  /** Après un départ : entre amis, ou sans plus aucun membre, l'appel prend fin. */
+  private afterDeparture(room: CallRoom) {
+    if (room.isDirect || !room.hasMembers()) this.end(room);
+    else this.refresh(room);
   }
 
   /** Termine l'appel pour tous ceux qui y sont encore. */
@@ -239,6 +287,9 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
 /** Pourquoi cette connexion ne peut pas entrer dans l'appel ; `null` si elle le peut. */
 function joinError(room: CallRoom, peer: CallPeer): string | null {
   if (room.has(peer.peerId)) return null;
+  if (room.isRemoved(peer.user.id)) {
+    return 'Vous avez été retiré de ce direct : vous pourrez rejoindre le prochain';
+  }
   // Deux onglets dans le même appel : on s'entendrait en écho.
   if (room.hasUser(peer.user.id)) {
     return 'Vous êtes déjà dans cet appel depuis un autre onglet ou appareil';

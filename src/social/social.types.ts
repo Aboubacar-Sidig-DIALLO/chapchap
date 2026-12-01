@@ -188,7 +188,10 @@ export interface SocialServerEvents {
   'social:message-removed': (event: MessageRemovedNotice) => void;
   /** Un ami arrive ou quitte l'application. */
   'presence:changed': (event: PresenceChange) => void;
-  /** Un appel commence : à faire sonner chez les autres membres. */
+  /**
+   * Un appel sonne pour vous : il commence, ou le propriétaire ou un
+   * administrateur vous invite à rejoindre le direct en cours.
+   */
   'call:started': (event: CallInvite) => void;
   /** Un appel a commencé, changé de participants ou pris fin (`call: null`). */
   'call:changed': (event: CallChange) => void;
@@ -202,10 +205,13 @@ export interface SocialClientEvents {
   'call:decline': (payload: { userId: string }) => void;
 }
 
-/** Invitation à rejoindre un appel qui vient de commencer. */
+/** Invitation à rejoindre un appel : il commence, ou l'on vous y invite. */
 export interface CallInvite {
   conversation: ConversationTarget;
-  startedBy: PublicUser;
+  /** Qui fait sonner : celui qui lance l'appel, ou qui vous y invite. */
+  by: PublicUser;
+  /** `started` : l'appel commence ; `invited` : on vous fait venir dans le direct en cours. */
+  reason: 'started' | 'invited';
 }
 
 export interface CallChange {

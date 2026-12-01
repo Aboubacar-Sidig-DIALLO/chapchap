@@ -59,6 +59,7 @@ function setup({ friends = ['bob', 'carol'] } = {}) {
                 [userId]: DIRECT_RIGHTS,
                 [ref.userId]: DIRECT_RIGHTS,
               },
+              rolesByUser: { [userId]: 'member', [ref.userId]: 'member' },
               friendId: ref.userId,
             }
           : null,

@@ -39,6 +39,7 @@ import {
 } from './ongoing-calls.service';
 import { PresenceService } from './presence.service';
 import type {
+  CallInvite,
   ConversationTarget,
   MessageNotice,
   MessageRemovedNotice,
@@ -106,6 +107,10 @@ export class SocialGateway
       this.ongoingCalls.changes$.subscribe(
         (update) => void this.notifyCall(update),
       ),
+      this.ongoingCalls.invitations$.subscribe(
+        ({ conversation, userIds, by }) =>
+          this.ring(conversation, userIds, { by, reason: 'invited' }),
+      ),
       accountEvents.signedOutEverywhere$.subscribe(({ userId }) =>
         this.endSessions(userId),
       ),
@@ -170,16 +175,31 @@ export class SocialGateway
       const room = userRoom(userId);
       this.server.to(room).emit('call:changed', { conversation: target, call });
       if (startedBy && startedBy.id !== userId) {
-        this.server
-          .to(room)
-          .emit('call:started', { conversation: target, startedBy });
-        // Application fermée : l'appel sonne quand même, le temps de la sonnerie.
-        this.push.send(
-          [userId],
-          callNotification(target, startedBy, new Date().toISOString()),
-          { ttl: CALL_PUSH_TTL_S, urgency: 'high' },
-        );
+        this.ring(conversation, [userId], { by: startedBy, reason: 'started' });
       }
+    }
+  }
+
+  /**
+   * Fait sonner l'appel chez `userIds`, dans l'application et, fermée, par
+   * une notification le temps de la sonnerie.
+   */
+  private ring(
+    conversation: Conversation,
+    userIds: string[],
+    invite: Omit<CallInvite, 'conversation'>,
+  ) {
+    const createdAt = new Date().toISOString();
+    for (const userId of userIds) {
+      const target = targetFor(conversation, userId);
+      if (!target) continue;
+      this.server
+        .to(userRoom(userId))
+        .emit('call:started', { conversation: target, ...invite });
+      this.push.send([userId], callNotification(target, invite, createdAt), {
+        ttl: CALL_PUSH_TTL_S,
+        urgency: 'high',
+      });
     }
   }
 

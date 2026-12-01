@@ -10,6 +10,7 @@ const group: Conversation = {
   title: 'Café',
   photoUrl: null,
   rightsByUser: {},
+  rolesByUser: {},
   memberIds: ['ana', 'bob', 'cleo'],
   groupId: 'g1',
 };
@@ -66,5 +67,22 @@ describe('OngoingCallsService', () => {
     expect(service.get(group.key)).toBeNull();
     expect(updates).toHaveLength(2);
     expect(updates[1].call).toBeNull();
+  });
+
+  it("relaie une invitation au direct, seulement s'il est en cours", () => {
+    const invitations: unknown[] = [];
+    service.invitations$.subscribe((invitation) =>
+      invitations.push(invitation),
+    );
+    const by = { id: 'ana', name: 'Ana', image: null };
+
+    service.invite(group, ['bob'], by);
+    expect(invitations).toEqual([]);
+
+    service.update(group, [ana], START);
+    service.invite(group, ['bob'], by);
+    expect(invitations).toEqual([
+      { conversation: group, userIds: ['bob'], by },
+    ]);
   });
 });

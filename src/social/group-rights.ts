@@ -199,3 +199,27 @@ export function confirmsGroupName(typed: string, groupName: string): boolean {
     normalize(groupName) !== '' && normalize(typed) === normalize(groupName)
   );
 }
+
+/** Place de chacun dans un appel de groupe : ses rôles, ou invité (extérieur). */
+export type CallRole = GroupRole | 'guest';
+
+const CALL_RANK: Record<CallRole, number> = {
+  guest: 0,
+  member: 1,
+  admin: 2,
+  owner: 3,
+};
+
+/**
+ * Pendant un appel de groupe, `actor` peut-il couper le micro de `target`
+ * ou le retirer de l'appel ? Propriétaire et administrateurs seulement, et
+ * jamais sur plus haut ou égal : un administrateur gère les membres et les
+ * invités, le propriétaire tout le monde, et nul ne gère le propriétaire.
+ */
+export function canModerateCall(
+  actor: CallRole | undefined,
+  target: CallRole,
+): boolean {
+  if (actor !== 'owner' && actor !== 'admin') return false;
+  return CALL_RANK[actor] > CALL_RANK[target];
+}
