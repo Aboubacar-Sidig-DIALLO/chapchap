@@ -29,6 +29,8 @@ import {
   deleteGroupSchema,
   type GroupPermissionsInput,
   groupPermissionsSchema,
+  type GroupVisibilityInput,
+  groupVisibilitySchema,
   idSchema,
   type InviteToGroupInput,
   inviteToGroupSchema,
@@ -123,6 +125,29 @@ export class GroupsController {
       body,
     );
     this.notifyMembers(group);
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/visibility` : public (trouvable, on peut demander à
+   * le rejoindre) ou privé (sur invitation), propriétaire. Redevenu privé,
+   * ses demandes en attente disparaissent, sans annonce.
+   */
+  @Put(':groupId/visibility')
+  async setVisibility(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(groupVisibilitySchema))
+    body: GroupVisibilityInput,
+  ): Promise<GroupSummary> {
+    const { group, droppedRequesterIds } =
+      await this.groupsService.setVisibility(
+        session.user.id,
+        groupId,
+        body.visibility,
+      );
+    this.notifyMembers(group);
+    this.socialGateway.notifyChange(droppedRequesterIds);
     return group;
   }
 

@@ -120,6 +120,32 @@ export interface PendingGroupInvitation {
   createdAt: string;
 }
 
+/**
+ * Public : trouvable par son nom, chacun peut demander à le rejoindre.
+ * Privé : introuvable, on n'y entre que sur invitation.
+ */
+export type GroupVisibility = 'private' | 'public';
+
+/** Quelqu'un qui demande à rejoindre le groupe (vu du propriétaire et des administrateurs). */
+export interface GroupJoinRequestSummary {
+  user: PublicUser;
+  /** Date ISO 8601. */
+  createdAt: string;
+}
+
+/** Où en est-on avec un groupe public trouvé par la recherche. */
+export type JoinStatus = 'member' | 'requested' | 'invited' | 'none';
+
+/** Un groupe public trouvé par son nom. */
+export interface GroupSearchResult {
+  id: string;
+  name: string;
+  /** Adresse de la photo, relative à l'API ; `null` sans photo. */
+  photoUrl: string | null;
+  memberCount: number;
+  status: JoinStatus;
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
@@ -133,6 +159,12 @@ export interface GroupSummary {
   members: GroupMemberSummary[];
   /** Invités qui n'ont pas encore répondu, du plus ancien au plus récent. */
   pendingInvitations: PendingGroupInvitation[];
+  visibility: GroupVisibility;
+  /**
+   * Demandes pour rejoindre le groupe, de la plus ancienne à la plus récente :
+   * seuls le propriétaire et les administrateurs les voient (vide sinon).
+   */
+  joinRequests: GroupJoinRequestSummary[];
   /** Ce que tous les simples membres peuvent faire. */
   permissions: GroupPermissions;
   /** Appel en cours dans le groupe, visible sans y entrer. */
@@ -187,6 +219,18 @@ export type SocialNotice =
       type: 'invite-accepted';
       user: PublicUser;
       group: { id: string; name: string } | null;
+    }
+  /** `user` demande à rejoindre votre groupe public : à accepter ou refuser. */
+  | {
+      type: 'group-join-request';
+      user: PublicUser;
+      group: { id: string; name: string };
+    }
+  /** `user` (propriétaire ou administrateur) a accepté votre demande : vous êtes membre. */
+  | {
+      type: 'group-join-accepted';
+      user: PublicUser;
+      group: { id: string; name: string };
     }
   /** `user`, son propriétaire, a supprimé ce groupe : vous n'en faites plus partie. */
   | {

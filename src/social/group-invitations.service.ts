@@ -8,7 +8,12 @@ import { InjectPrisma } from '../database/database.module';
 import type { Prisma, PrismaClient } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
 import { canInvite, roleOf } from './group-rights';
-import { BY_SENIORITY, memberIdsOf, requireRole } from './groups.service';
+import {
+  BY_SENIORITY,
+  clearPendingEntry,
+  memberIdsOf,
+  requireRole,
+} from './groups.service';
 import { GROUP_MAX_MEMBERS, PUBLIC_USER_SELECT } from './social.constants';
 import type { GroupInvitation } from './social.types';
 
@@ -102,6 +107,8 @@ export class GroupInvitationsService {
         );
       }
       await tx.groupMember.create({ data: { groupId: group.id, userId } });
+      // Sa demande pour rejoindre, s'il en avait fait une, n'a plus d'objet.
+      await clearPendingEntry(tx, group.id, userId);
       return { ...result, joined: true, memberIds: [...memberIds, userId] };
     });
     if (!outcome) throw new GoneException(INVITATION_GONE);

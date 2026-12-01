@@ -38,14 +38,15 @@ model User {
   passkeys         Passkey[]
 
   // Relations sociales (voir plus bas)
-  friendshipsAsA           Friendship[]      @relation("FriendshipUserA")
-  friendshipsAsB           Friendship[]      @relation("FriendshipUserB")
+  friendshipsAsA           Friendship[]       @relation("FriendshipUserA")
+  friendshipsAsB           Friendship[]       @relation("FriendshipUserB")
   groupMemberships         GroupMember[]
   ownedGroups              Group[]
-  groupInvitationsReceived GroupInvitation[] @relation("GroupInvitationInvitee")
-  groupInvitationsSent     GroupInvitation[] @relation("GroupInvitationInviter")
-  blocksMade               UserBlock[]       @relation("UserBlockBlocker")
-  blocksReceived           UserBlock[]       @relation("UserBlockBlocked")
+  groupInvitationsReceived GroupInvitation[]  @relation("GroupInvitationInvitee")
+  groupInvitationsSent     GroupInvitation[]  @relation("GroupInvitationInviter")
+  groupJoinRequests        GroupJoinRequest[]
+  blocksMade               UserBlock[]        @relation("UserBlockBlocker")
+  blocksReceived           UserBlock[]        @relation("UserBlockBlocked")
 
   pushSubscriptions PushSubscription[]
   quietMode         QuietMode?
@@ -183,16 +184,21 @@ model UserBlock {
 /// Groupe d'amis. Son propriétaire (au départ, celui qui l'a créé) l'administre :
 /// nom, photo, membres, rôles et autorisations. Pour partir, il désigne son successeur.
 model Group {
-  id          String            @id @default(cuid())
-  name        String
+  id           String             @id @default(cuid())
+  name         String
   /// Nom du fichier de la photo dans le stockage des photos de groupe (voir `GroupPhotosService`).
-  photo       String?
+  photo        String?
   /// Toujours un membre du groupe ; `null` seulement le temps de désigner un successeur.
-  ownerId     String?
-  owner       User?             @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  createdAt   DateTime          @default(now())
-  members     GroupMember[]
-  invitations GroupInvitation[]
+  ownerId      String?
+  owner        User?              @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime           @default(now())
+  members      GroupMember[]
+  invitations  GroupInvitation[]
+  joinRequests GroupJoinRequest[]
+
+  /// Public (par défaut) : trouvable par son nom, et chacun peut demander à le rejoindre.
+  /// Privé, au choix du propriétaire : introuvable, on n'y entre que sur invitation.
+  isPublic Boolean @default(true)
 
   /// Ce que les simples membres peuvent faire (propriétaire et administrateurs : toujours tout).
   membersCanWrite     Boolean @default(true)
@@ -245,6 +251,21 @@ model GroupInvitation {
   @@unique([groupId, inviteeId])
   @@index([inviteeId])
   @@map("group_invitation")
+}
+
+/// Demande à rejoindre un groupe public, en attente de la réponse de son propriétaire
+/// ou d'un administrateur. Une seule par personne et par groupe. Effacée quand elle est
+/// acceptée, refusée, retirée, ou quand le groupe redevient privé.
+model GroupJoinRequest {
+  groupId   String
+  userId    String
+  createdAt DateTime @default(now())
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("group_join_request")
 }
 
 // ─── Notifications push ─────────────────────────────────────────────────────

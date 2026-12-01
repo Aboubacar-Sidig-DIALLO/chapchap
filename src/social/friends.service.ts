@@ -14,7 +14,7 @@ import { directKey } from './conversation-access.service';
 import { OngoingCallsService } from './ongoing-calls.service';
 import { PresenceService } from './presence.service';
 import { PUBLIC_USER_SELECT, SEARCH_MAX_RESULTS } from './social.constants';
-import { pairOf } from './social.utils';
+import { escapeLike, pairOf } from './social.utils';
 import type {
   Blocking,
   FriendshipChange,
@@ -36,11 +36,6 @@ function relationOf(
 /** Tous les liens d'amitié qui impliquent `userId`. */
 function involving(userId: string) {
   return { OR: [{ userAId: userId }, { userBId: userId }] };
-}
-
-/** `contains` s'appuie sur `LIKE` : `%` et `_` y sont des jokers, à prendre ici au pied de la lettre. */
-function escapeLike(value: string) {
-  return value.replace(/[\\%_]/g, '\\$&');
 }
 
 const byName = (a: PublicUser, b: PublicUser) =>

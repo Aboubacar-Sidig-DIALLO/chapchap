@@ -65,6 +65,15 @@ export const groupPermissionsSchema = permissionsSchema;
 
 export type GroupPermissionsInput = z.infer<typeof groupPermissionsSchema>;
 
+/** Visibilité d'un groupe : privé (sur invitation) ou public (trouvable). */
+export const groupVisibilitySchema = z.object({
+  visibility: z.enum(['private', 'public'], {
+    error: 'Choisissez « privé » ou « public »',
+  }),
+});
+
+export type GroupVisibilityInput = z.infer<typeof groupVisibilitySchema>;
+
 /** Rôle d'un membre, ou ses restrictions personnelles (au moins l'un des deux). */
 export const updateGroupMemberSchema = z
   .object({

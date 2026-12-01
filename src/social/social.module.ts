@@ -6,6 +6,8 @@ import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
 import { GroupInvitationsController } from './group-invitations.controller';
 import { GroupInvitationsService } from './group-invitations.service';
+import { GroupJoinRequestsController } from './group-join-requests.controller';
+import { GroupJoinRequestsService } from './group-join-requests.service';
 import { GroupPhotosController } from './group-photos.controller';
 import { GroupPhotosService } from './group-photos.service';
 import { GroupsController } from './groups.controller';
@@ -27,6 +29,7 @@ import { SocialGateway } from './social.gateway';
     FriendsController,
     GroupsController,
     GroupInvitationsController,
+    GroupJoinRequestsController,
     GroupPhotosController,
   ],
   providers: [
@@ -34,6 +37,7 @@ import { SocialGateway } from './social.gateway';
     FriendsService,
     GroupsService,
     GroupInvitationsService,
+    GroupJoinRequestsService,
     GroupPhotosService,
     SocialGateway,
     SocialEvents,

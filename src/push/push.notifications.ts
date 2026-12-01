@@ -176,6 +176,21 @@ export function socialNotification(
             title: notice.user.name,
             body: 'A accepté votre invitation : vous êtes amis',
           };
+    case 'group-join-request':
+      return {
+        ...base,
+        tag: `social:group-join-request:${notice.group.id}:${notice.user.id}`,
+        title: notice.group.name,
+        body: `${notice.user.name} demande à rejoindre le groupe`,
+      };
+    case 'group-join-accepted':
+      return {
+        ...base,
+        tag: `social:group-join-accepted:${notice.group.id}`,
+        url: FRONT_ROUTES.group(notice.group.id),
+        title: notice.group.name,
+        body: 'Votre demande est acceptée : vous faites partie du groupe',
+      };
     case 'group-deleted':
       return {
         ...base,

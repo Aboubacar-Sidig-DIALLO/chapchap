@@ -25,7 +25,11 @@ import {
 } from './group-rights';
 import { OngoingCallsService } from './ongoing-calls.service';
 import { GROUP_MAX_MEMBERS, PUBLIC_USER_SELECT } from './social.constants';
-import type { GroupPermissions, GroupSummary } from './social.types';
+import type {
+  GroupPermissions,
+  GroupSummary,
+  GroupVisibility,
+} from './social.types';
 
 export type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -56,6 +60,10 @@ const GROUP_INCLUDE = {
     },
     orderBy: { createdAt: 'asc' },
   },
+  joinRequests: {
+    select: { createdAt: true, user: { select: PUBLIC_USER_SELECT } },
+    orderBy: { createdAt: 'asc' },
+  },
 } satisfies Prisma.GroupInclude;
 
 type GroupWithMembers = Prisma.GroupGetPayload<{
@@ -66,6 +74,12 @@ type GroupWithMembers = Prisma.GroupGetPayload<{
 export interface GroupInvited {
   group: GroupSummary;
   invitedIds: string[];
+}
+
+/** Visibilité changée, et ceux dont la demande a été effacée (le groupe est devenu privé). */
+export interface VisibilityChange {
+  group: GroupSummary;
+  droppedRequesterIds: string[];
 }
 
 /** Un groupe qui vient d'être supprimé, et ceux qui en étaient membres. */
@@ -239,6 +253,31 @@ export class GroupsService {
   }
 
   /**
+   * Rend le groupe public (trouvable, on peut demander à le rejoindre) ou
+   * privé (sur invitation seulement), propriétaire. Redevenu privé, il
+   * n'accepte plus de demandes : celles en attente sont effacées.
+   */
+  async setVisibility(
+    userId: string,
+    groupId: string,
+    visibility: GroupVisibility,
+  ): Promise<VisibilityChange> {
+    const isPublic = visibility === 'public';
+    const droppedRequesterIds = await this.prisma.$transaction(async (tx) => {
+      await this.require(tx, userId, groupId, 'owner');
+      await tx.group.update({ where: { id: groupId }, data: { isPublic } });
+      if (isPublic) return [];
+      const requests = await tx.groupJoinRequest.findMany({
+        where: { groupId },
+        select: { userId: true },
+      });
+      await tx.groupJoinRequest.deleteMany({ where: { groupId } });
+      return requests.map((request) => request.userId);
+    });
+    return { group: await this.get(userId, groupId), droppedRequesterIds };
+  }
+
+  /**
    * Remplace la photo du groupe (`bytes`), ou la retire (`null`).
    * Propriétaire ; l'ancienne photo est supprimée du disque.
    */
@@ -355,10 +394,8 @@ export class GroupsService {
         );
       }
       await tx.groupMember.create({ data: { groupId, userId } });
-      // Entré par le lien : l'invitation qu'il avait peut-être reçue n'a plus d'objet.
-      await tx.groupInvitation.deleteMany({
-        where: { groupId, inviteeId: userId },
-      });
+      // Entré par le lien : son invitation ou sa demande en attente n'a plus d'objet.
+      await clearPendingEntry(tx, groupId, userId);
       return { joined: true, memberIds: [...memberIds, userId] };
     });
   }
@@ -534,8 +571,12 @@ export class GroupsService {
     return friendIds;
   }
 
-  /** Le groupe tel que `viewerId` le voit (l'appel en cours : lui en a-t-on retiré ?). */
+  /**
+   * Le groupe tel que `viewerId` le voit : l'appel en cours (lui en a-t-on
+   * retiré ?), et les demandes pour rejoindre s'il peut y répondre.
+   */
   private toSummary(group: GroupWithMembers, viewerId: string): GroupSummary {
+    const isManager = canInvite(group.ownerId, group.members, viewerId);
     return {
       id: group.id,
       name: group.name,
@@ -556,6 +597,13 @@ export class GroupsService {
           invitedBy: invitation.inviter,
           createdAt: invitation.createdAt.toISOString(),
         })),
+      visibility: group.isPublic ? 'public' : 'private',
+      joinRequests: isManager
+        ? group.joinRequests.map((request) => ({
+            user: request.user,
+            createdAt: request.createdAt.toISOString(),
+          }))
+        : [],
       permissions: groupPermissions(group),
       call: this.ongoingCalls.viewFor(groupKey(group.id), viewerId),
     };
@@ -590,6 +638,18 @@ export async function requireRole(
     throw new ForbiddenException(error);
   }
   return member.group;
+}
+
+/** Entré dans le groupe : sa demande et son invitation en attente s'effacent. */
+export async function clearPendingEntry(
+  db: Db,
+  groupId: string,
+  userId: string,
+) {
+  await db.groupJoinRequest.deleteMany({ where: { groupId, userId } });
+  await db.groupInvitation.deleteMany({
+    where: { groupId, inviteeId: userId },
+  });
 }
 
 /** Membres d'un groupe, du plus ancien au plus récent. */

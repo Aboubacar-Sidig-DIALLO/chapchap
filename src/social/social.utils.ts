@@ -17,6 +17,11 @@ export function userRoom(userId: string) {
   return `user:${userId}`;
 }
 
+/** `contains` s'appuie sur `LIKE` : `%` et `_` y sont des jokers, à prendre ici au pied de la lettre. */
+export function escapeLike(value: string) {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
 /** Une paire est toujours rangée dans le même ordre : un seul lien possible par paire. */
 export function pairOf(userId: string, otherId: string) {
   return userId < otherId
