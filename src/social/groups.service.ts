@@ -12,6 +12,7 @@ import type {
 } from '../generated/prisma/client';
 import { groupKey } from './conversation-access.service';
 import { FriendsService } from './friends.service';
+import { lifetimeError } from './group-lifetime';
 import { GroupPhotosService } from './group-photos.service';
 import {
   ALL_ALLOWED,
@@ -214,17 +215,24 @@ export class GroupsService {
 
   /**
    * Crée un groupe dont le créateur est le propriétaire, et seul membre : ses
-   * amis choisis y sont invités, ils le rejoindront en acceptant.
+   * amis choisis y sont invités, ils le rejoindront en acceptant. Avec
+   * `expiresAt`, il est éphémère : il se dissoudra tout seul à cette date.
    */
   async create(
     userId: string,
-    { name, memberIds }: { name: string; memberIds: string[] },
+    {
+      name,
+      memberIds,
+      expiresAt,
+    }: { name: string; memberIds: string[]; expiresAt: Date | null },
   ): Promise<GroupInvited> {
+    if (expiresAt) assertLifetime(expiresAt);
     const friendIds = await this.validFriendIds(userId, memberIds);
 
     const group = await this.prisma.group.create({
       data: {
         name,
+        expiresAt,
         ownerId: userId,
         members: { create: { userId } },
         invitations: {
@@ -310,6 +318,58 @@ export class GroupsService {
       });
     }
     return { group: await this.get(userId, groupId), changed };
+  }
+
+  /**
+   * Change la date de dissolution du groupe (propriétaire) : prolonger la
+   * soirée, l'écourter, rendre éphémère un groupe qui dure, ou le garder
+   * (`null`).
+   */
+  async setLifetime(
+    userId: string,
+    groupId: string,
+    expiresAt: Date | null,
+  ): Promise<GroupSummary> {
+    if (expiresAt) assertLifetime(expiresAt);
+    await this.require(this.prisma, userId, groupId, 'owner');
+    return this.update(userId, groupId, { expiresAt });
+  }
+
+  /**
+   * Dissout les groupes éphémères arrivés à échéance, comme une suppression :
+   * membres, invitations et photo disparaissent avec eux. Chaque groupe est
+   * relu dans sa transaction : prolongé entre-temps, il est épargné.
+   * Renvoie les groupes dissous et leurs membres d'alors, à prévenir.
+   */
+  async dissolveExpired(now = new Date()): Promise<DeletedGroup[]> {
+    const due = await this.prisma.group.findMany({
+      where: { expiresAt: { lte: now } },
+      select: { id: true },
+    });
+
+    const dissolved: DeletedGroup[] = [];
+    for (const { id } of due) {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const group = await tx.group.findFirst({
+          where: { id, expiresAt: { lte: now } },
+          select: { name: true, photo: true },
+        });
+        if (!group) return null;
+        const memberIds = await memberIdsOf(tx, id);
+        // Membres et invitations suivent (suppression en cascade).
+        await tx.group.delete({ where: { id } });
+        return {
+          group: { id, name: group.name },
+          memberIds,
+          photo: group.photo,
+        };
+      });
+      if (!result) continue;
+
+      await this.groupPhotos.remove(result.photo);
+      dissolved.push({ group: result.group, memberIds: result.memberIds });
+    }
+    return dissolved;
   }
 
   /**
@@ -678,6 +738,7 @@ export class GroupsService {
         })),
       visibility: group.isPublic ? 'public' : 'private',
       lockedAt: group.lockedAt?.toISOString() ?? null,
+      expiresAt: group.expiresAt?.toISOString() ?? null,
       joinRequests: isManager
         ? group.joinRequests.map((request) => ({
             user: request.user,
@@ -720,6 +781,12 @@ export async function requireRole(
     throw new ForbiddenException(error);
   }
   return member.group;
+}
+
+/** Date de dissolution hors de la plage permise (15 minutes à 30 jours) : refusée. */
+function assertLifetime(expiresAt: Date) {
+  const error = lifetimeError(expiresAt);
+  if (error) throw new BadRequestException(error);
 }
 
 /** Groupe verrouillé : personne n'y entre (invitation, lien, demande) tant qu'il l'est. */

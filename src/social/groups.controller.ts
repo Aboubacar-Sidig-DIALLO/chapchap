@@ -20,19 +20,21 @@ import { groupKey } from './conversation-access.service';
 import { GroupInvitationsService } from './group-invitations.service';
 import { type GroupInvited, GroupsService } from './groups.service';
 import { SocialEvents } from './social-events.service';
-import { SocialGateway } from './social.gateway';
 import { GROUP_PHOTO_MAX_SIZE } from './social.constants';
+import { SocialGateway } from './social.gateway';
 import {
   type CreateGroupInput,
   createGroupSchema,
   type DeleteGroupInput,
   deleteGroupSchema,
+  type GroupLifetimeInput,
+  groupLifetimeSchema,
+  type GroupLockInput,
+  groupLockSchema,
   type GroupPermissionsInput,
   groupPermissionsSchema,
   type GroupVisibilityInput,
   groupVisibilitySchema,
-  type GroupLockInput,
-  groupLockSchema,
   idSchema,
   type InviteToGroupInput,
   inviteToGroupSchema,
@@ -183,6 +185,26 @@ export class GroupsController {
       this.socialGateway.notifyChange([me]);
       this.socialEvents.groupUpdated(group.id);
     }
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/lifetime` : nouvelle date de dissolution (prolonger,
+   * écourter), ou `null` pour garder le groupe (propriétaire). Les membres
+   * voient aussitôt la nouvelle échéance.
+   */
+  @Put(':groupId/lifetime')
+  async setLifetime(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(groupLifetimeSchema)) body: GroupLifetimeInput,
+  ): Promise<GroupSummary> {
+    const group = await this.groupsService.setLifetime(
+      session.user.id,
+      groupId,
+      body.expiresAt,
+    );
+    this.notifyMembers(group);
     return group;
   }
 

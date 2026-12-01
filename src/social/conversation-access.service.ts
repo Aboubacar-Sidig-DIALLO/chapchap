@@ -47,6 +47,8 @@ export interface Conversation {
   groupId?: string;
   /** Groupe verrouillé par son propriétaire : plus rien n'y passe. */
   isLocked?: boolean;
+  /** Groupe éphémère : sa date de dissolution (ISO 8601). */
+  expiresAt?: string;
 }
 
 /** Même clé pour les deux amis, quel que soit celui qui ouvre la conversation. */
@@ -192,6 +194,7 @@ export class ConversationAccessService {
       select: {
         name: true,
         photo: true,
+        expiresAt: true,
         ...GROUP_PERMISSIONS_SELECT,
         members: { select: MEMBER_RIGHTS_SELECT },
       },
@@ -214,6 +217,7 @@ export class ConversationAccessService {
       rolesByUser,
       groupId,
       isLocked: group.lockedAt !== null,
+      expiresAt: group.expiresAt?.toISOString(),
     };
   }
 

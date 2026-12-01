@@ -239,6 +239,8 @@ export interface ConversationInfo {
   rights: ConversationRights;
   /** Son rôle (entre amis : `member`) : le propriétaire peut déverrouiller le groupe d'ici. */
   role: GroupRole;
+  /** Groupe éphémère : sa date de dissolution (ISO 8601) ; `null` sinon. */
+  expiresAt: string | null;
 }
 
 /** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */

@@ -168,6 +168,11 @@ export interface GroupSummary {
    */
   lockedAt: string | null;
   /**
+   * Groupe éphémère : il se dissout tout seul à cette date (ISO 8601), avec
+   * sa conversation ; `null` s'il dure.
+   */
+  expiresAt: string | null;
+  /**
    * Demandes pour rejoindre le groupe, de la plus ancienne à la plus récente :
    * seuls le propriétaire et les administrateurs les voient (vide sinon).
    */
@@ -251,7 +256,9 @@ export type SocialNotice =
       type: 'group-deleted';
       user: PublicUser;
       group: { id: string; name: string };
-    };
+    }
+  /** Ce groupe éphémère est arrivé à sa date de fin : il s'est dissous, comme prévu. */
+  | { type: 'group-dissolved'; group: { id: string; name: string } };
 
 /** Événements Socket.io de l'espace `/social` (serveur → client). */
 export interface SocialServerEvents {

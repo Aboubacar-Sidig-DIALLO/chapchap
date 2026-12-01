@@ -205,11 +205,17 @@ model Group {
   /// `null` : le groupe vit normalement. Sa visibilité est gardée pour après.
   lockedAt DateTime?
 
+  /// Groupe éphémère (une soirée, un week-end) : il se dissout tout seul à cette date,
+  /// comme s'il était supprimé, avec sa conversation. `null` : il dure.
+  expiresAt DateTime?
+
   /// Ce que les simples membres peuvent faire (propriétaire et administrateurs : toujours tout).
   membersCanWrite     Boolean @default(true)
   membersCanSendVoice Boolean @default(true)
   membersCanCall      Boolean @default(true)
 
+  /// Les groupes arrivés à échéance, retrouvés à chaque passage du balayage.
+  @@index([expiresAt])
   @@map("friend_group")
 }
 

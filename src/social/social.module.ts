@@ -4,6 +4,7 @@ import { AccountEventsListener } from './account-events.listener';
 import { ConversationAccessService } from './conversation-access.service';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
+import { GroupExpiryService } from './group-expiry.service';
 import { GroupInvitationsController } from './group-invitations.controller';
 import { GroupInvitationsService } from './group-invitations.service';
 import { GroupJoinRequestsController } from './group-join-requests.controller';
@@ -36,6 +37,7 @@ import { SocialGateway } from './social.gateway';
     AccountEventsListener,
     FriendsService,
     GroupsService,
+    GroupExpiryService,
     GroupInvitationsService,
     GroupJoinRequestsService,
     GroupPhotosService,

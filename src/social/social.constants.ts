@@ -15,3 +15,12 @@ export const PUBLIC_USER_SELECT = {
   name: true,
   image: true,
 } as const;
+
+/**
+ * Groupe éphémère : il se dissout à la date choisie, entre 15 minutes et
+ * 30 jours plus tard — de la soirée aux vacances.
+ */
+export const GROUP_LIFETIME_MIN_MS = 15 * 60 * 1000;
+export const GROUP_LIFETIME_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+/** Fréquence du balayage qui dissout les groupes arrivés à échéance. */
+export const GROUP_EXPIRY_SWEEP_MS = 30 * 1000;

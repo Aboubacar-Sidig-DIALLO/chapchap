@@ -138,8 +138,10 @@ export function socialNotification(
   notice: SocialNotice,
   createdAt: string,
 ): PushNotification {
+  // Qui l'a provoquée ; une dissolution, elle, ne vient de personne.
+  const subjectId = 'user' in notice ? notice.user.id : notice.group.id;
   const base = {
-    tag: `social:${notice.type}:${notice.user.id}`,
+    tag: `social:${notice.type}:${subjectId}`,
     kind: 'social' as const,
     url: FRONT_ROUTES.home,
     createdAt,
@@ -207,6 +209,13 @@ export function socialNotification(
         tag: `social:group-deleted:${notice.group.id}`,
         title: notice.group.name,
         body: `${notice.user.name} a supprimé le groupe`,
+      };
+    case 'group-dissolved':
+      return {
+        ...base,
+        tag: `social:group-dissolved:${notice.group.id}`,
+        title: notice.group.name,
+        body: 'Le groupe éphémère s’est dissous, comme prévu',
       };
   }
 }
