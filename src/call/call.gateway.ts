@@ -22,8 +22,10 @@ import {
   groupKey,
 } from '../social/conversation-access.service';
 import {
-  type CallRole,
+  type CallManagerRole,
   canModerateCall,
+  canOverrule,
+  managesCall,
   restrictionError,
 } from '../social/group-rights';
 import { SocialEvents } from '../social/social-events.service';
@@ -31,7 +33,7 @@ import { GROUP_MAX_MEMBERS } from '../social/social.constants';
 import { CallTransport } from './call-transport';
 import { CallCoordinator, type CallPeer, parseMedia } from './call.coordinator';
 import { type CallRoom, CallService } from './call.service';
-import type { CallJoinAck, CallRingAck } from './call.types';
+import type { CallJoinAck, CallParticipant, CallRingAck } from './call.types';
 import { CallGuestsService } from './guests/call-guests.service';
 
 type CallServer = Server<
@@ -49,19 +51,40 @@ type CallSocket = Socket<
 
 const NO_ACCESS = "Vous n'avez plus accès à cette conversation";
 const NOT_MODERATOR =
-  'Seuls le propriétaire et les administrateurs peuvent gérer le direct';
+  'Seuls le propriétaire, les administrateurs et l’hôte peuvent gérer le direct';
+const HOST_OUTRANKED =
+  'Le propriétaire ou un administrateur est dans le direct : c’est lui qui le gère';
+const RING_RESERVED =
+  'Seuls le propriétaire et les administrateurs peuvent faire venir des membres';
+
+/** Qui, faute de droits, ne peut pas être géré par un moins haut que lui. */
+const OUT_OF_REACH: Record<CallManagerRole, string> = {
+  owner: 'Le propriétaire du groupe ne peut pas être géré',
+  admin: 'Seul le propriétaire peut agir sur un administrateur',
+  host: 'Seuls le propriétaire et les administrateurs peuvent agir sur l’hôte',
+};
 const ALREADY_GONE = 'Cette personne a déjà quitté le direct';
 
-/** Un propriétaire ou administrateur, dans le direct de son groupe, droits relus en base. */
+/**
+ * Qui gère le direct de son groupe (propriétaire, administrateur, ou hôte en
+ * leur absence), droits relus en base.
+ */
 interface Moderator {
   room: CallRoom;
-  role: CallRole;
+  /** Le rôle qui lui donne la main, compte tenu de qui est présent. */
+  role: CallManagerRole;
   /** Sa propre connexion : on n'agit pas sur soi-même (sa touche micro est là pour ça). */
   peerId: string;
 }
 
 /** Ce qu'un propriétaire ou administrateur fait d'un participant (droits déjà vérifiés). */
 type ModerationAction = (room: CallRoom, peerId: string, by: ChatUser) => void;
+
+/** Ce qui, propre à une action, l'empêche sur ce participant ; `null` : rien. */
+type ModerationGuard = (
+  moderator: Moderator,
+  target: CallParticipant,
+) => string | null;
 
 type ModeratorCheck =
   { ok: true; moderator: Moderator } | { ok: false; error: string };
@@ -206,14 +229,20 @@ export class CallGateway
     );
   }
 
-  /** Réactive le micro bloqué d'un participant : il se rouvre chez lui. */
+  /**
+   * Réactive le micro bloqué d'un participant : il se rouvre chez lui. Pas
+   * si plus haut que soi l'a coupé (un hôte ne lève pas le choix d'un admin).
+   */
   @SubscribeMessage('call:unmute')
   handleUnmute(
     @ConnectedSocket() client: CallSocket,
     @MessageBody() peerId: unknown,
   ): Promise<MessageActionAck> {
-    return this.moderateOne(client, peerId, (room, target, by) =>
-      this.coordinator.unmute(room, target, by),
+    return this.moderateOne(
+      client,
+      peerId,
+      (room, target, by) => this.coordinator.unmute(room, target, by),
+      micLockError,
     );
   }
 
@@ -227,13 +256,15 @@ export class CallGateway
     );
   }
 
-  /** Réactive tous les micros bloqués que l'on a le droit de gérer. */
+  /** Réactive tous les micros bloqués que l'on a le droit de gérer (pas ceux coupés de plus haut). */
   @SubscribeMessage('call:unmute-all')
   handleUnmuteAll(
     @ConnectedSocket() client: CallSocket,
   ): Promise<MessageActionAck> {
-    return this.moderateAll(client, (room, target, by) =>
-      this.coordinator.unmute(room, target, by),
+    return this.moderateAll(
+      client,
+      (room, target, by) => this.coordinator.unmute(room, target, by),
+      micLockError,
     );
   }
 
@@ -267,6 +298,10 @@ export class CallGateway
   ): Promise<CallRingAck> {
     const check = await this.moderatorOf(client);
     if (!check.ok) return check;
+    // Rajouter quelqu'un (et lever un retrait) reste au propriétaire et aux administrateurs.
+    if (check.moderator.role === 'host') {
+      return { ok: false, error: RING_RESERVED };
+    }
     if (
       !Array.isArray(userIds) ||
       userIds.length > GROUP_MAX_MEMBERS ||
@@ -303,11 +338,16 @@ export class CallGateway
       return { ok: false, error: 'Réglage invalide' };
     const check = await this.moderatorOf(client);
     if (!check.ok) return check;
-    this.coordinator.setFloorMode(
-      check.moderator.room,
-      enabled,
-      client.data.user,
-    );
+    const { room, role } = check.moderator;
+    // Libérer la parole qu'a organisée plus haut que soi : non.
+    const enabledBy = room.floorState()?.enabledBy;
+    if (!enabled && enabledBy && !canOverrule(role, room.roleOf(enabledBy))) {
+      return {
+        ok: false,
+        error: `${enabledBy.name} a organisé la parole : vous ne pouvez pas la libérer`,
+      };
+    }
+    this.coordinator.setFloorMode(room, enabled, client.data.user);
     return { ok: true };
   }
 
@@ -356,7 +396,10 @@ export class CallGateway
     const { room } = check.moderator;
     const target = typeof peerId === 'string' ? room.get(peerId) : undefined;
     if (!target) return { ok: false, error: ALREADY_GONE };
-    const error = floorTakeoverError(check.moderator, client.data.user.id);
+    // Lui donner la parole rouvre son micro : pas s'il a été coupé de plus haut.
+    const error =
+      floorTakeoverError(check.moderator, client.data.user.id) ??
+      micLockError(check.moderator, target);
     if (error) return { ok: false, error };
 
     this.coordinator.giveFloor(room, target.peerId, client.data.user);
@@ -380,15 +423,24 @@ export class CallGateway
     return { ok: true };
   }
 
-  /** Une action de gestion sur un participant, si l'on a la main sur lui. */
+  /**
+   * Une action de gestion sur un participant, si l'on a la main sur lui
+   * (et si `guard`, propre à l'action, ne s'y oppose pas).
+   */
   private async moderateOne(
     client: CallSocket,
     peerId: unknown,
     action: ModerationAction,
+    guard?: ModerationGuard,
   ): Promise<MessageActionAck> {
     const check = await this.moderatorOf(client);
     if (!check.ok) return check;
-    const error = targetError(check.moderator, peerId);
+    const { moderator } = check;
+    const target =
+      typeof peerId === 'string' ? moderator.room.get(peerId) : undefined;
+    const error =
+      targetError(moderator, target) ??
+      (target && guard ? guard(moderator, target) : null);
     if (error) return { ok: false, error };
 
     action(check.moderator.room, peerId as string, client.data.user);
@@ -399,13 +451,18 @@ export class CallGateway
   private async moderateAll(
     client: CallSocket,
     action: ModerationAction,
+    guard?: ModerationGuard,
   ): Promise<MessageActionAck> {
     const check = await this.moderatorOf(client);
     if (!check.ok) return check;
 
-    const { room, role } = check.moderator;
+    const { moderator } = check;
+    const { room, role } = moderator;
     for (const participant of room.list()) {
-      if (canModerateCall(role, participant.role)) {
+      if (
+        canModerateCall(role, participant.role) &&
+        !guard?.(moderator, participant)
+      ) {
         action(room, participant.peerId, client.data.user);
       }
     }
@@ -414,8 +471,9 @@ export class CallGateway
 
   /**
    * Le participant peut-il gérer le direct de son groupe ? Il doit y être, et
-   * y être propriétaire ou administrateur : rôles relus en base, que la salle
-   * reprend au passage (ce que chacun voit reste juste).
+   * y être propriétaire, administrateur, ou hôte en leur absence : rôles
+   * relus en base, que la salle reprend au passage (ce que chacun voit reste
+   * juste).
    */
   private async moderatorOf(client: CallSocket): Promise<ModeratorCheck> {
     const { user, conversation } = client.data;
@@ -424,11 +482,13 @@ export class CallGateway
       return { ok: false, error: 'Vous n’êtes pas dans ce direct' };
     }
     const fresh = await this.conversationAccess.group(conversation.groupId);
-    const role = fresh?.rolesByUser[user.id];
-    if (!fresh || !role) return { ok: false, error: NO_ACCESS };
+    if (!fresh?.rolesByUser[user.id]) return { ok: false, error: NO_ACCESS };
     room.updateConversation(fresh);
-    if (role !== 'owner' && role !== 'admin') {
-      return { ok: false, error: NOT_MODERATOR };
+    const role = room.authorityOf(user);
+    if (!managesCall(role)) {
+      const error =
+        room.roleOf(user) === 'host' ? HOST_OUTRANKED : NOT_MODERATOR;
+      return { ok: false, error };
     }
     return { ok: true, moderator: { room, role, peerId: client.id } };
   }
@@ -454,20 +514,32 @@ export class CallGateway
   }
 }
 
-/** Pourquoi ce modérateur ne peut pas agir sur `peerId` ; `null` s'il le peut. */
-function targetError(moderator: Moderator, peerId: unknown): string | null {
-  const { room, role } = moderator;
-  const target = typeof peerId === 'string' ? room.get(peerId) : undefined;
+/** Pourquoi ce modérateur ne peut pas agir sur `target` ; `null` s'il le peut. */
+function targetError(
+  moderator: Moderator,
+  target: CallParticipant | undefined,
+): string | null {
   if (!target) return ALREADY_GONE;
   if (target.peerId === moderator.peerId) {
     return 'Utilisez vos propres commandes du direct';
   }
-  if (!canModerateCall(role, target.role)) {
-    return target.role === 'owner'
-      ? 'Le propriétaire du groupe ne peut pas être géré'
-      : 'Seul le propriétaire peut agir sur un administrateur';
+  if (!canModerateCall(moderator.role, target.role)) {
+    return managesCall(target.role) ? OUT_OF_REACH[target.role] : NOT_MODERATOR;
   }
   return null;
+}
+
+/**
+ * Pourquoi ce modérateur ne peut pas rouvrir le micro de `target` : coupé
+ * par plus haut que lui ; `null` s'il le peut (ou s'il n'est pas bloqué).
+ */
+function micLockError(
+  { room, role }: Moderator,
+  target: CallParticipant,
+): string | null {
+  const lockedBy = target.micLockedBy;
+  if (!lockedBy || canOverrule(role, room.roleOf(lockedBy))) return null;
+  return `${lockedBy.name} a coupé ce micro : vous ne pouvez pas le réactiver`;
 }
 
 /**

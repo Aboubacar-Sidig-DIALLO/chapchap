@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { ChatUser } from '../chat/chat.types';
 import type { Conversation } from '../social/conversation-access.service';
-import type { CallRole } from '../social/group-rights';
+import { type CallRole, callAuthority } from '../social/group-rights';
 import type { CallMedia, CallParticipant, CallSummary } from './call.types';
 import { type CallFloor, SpeakingFloor } from './speaking-floor';
 
@@ -17,6 +17,8 @@ type StoredParticipant = Omit<CallParticipant, 'role' | 'micLockedBy'>;
 /** Ce que l'on retient d'un appel en cours, pour sa trace. */
 interface CallHistory {
   startedAt: string;
+  /** En groupe : qui a lancé l'appel (son hôte, s'il n'est que membre). */
+  hostId: string | null;
   /** Entre amis : quand l'appelé a répondu. */
   answeredAt: string | null;
   /** Par identifiant d'utilisateur, dans l'ordre d'arrivée. */
@@ -34,6 +36,8 @@ interface CallHistory {
  * Le propriétaire et les administrateurs peuvent en retirer quelqu'un : il
  * n'y revient pas de lui-même tant qu'il dure, mais eux peuvent l'y rajouter.
  * Ils peuvent aussi y organiser la parole : une seule personne parle à la fois.
+ * Le simple membre qui a lancé l'appel en est l'hôte : en leur absence, il
+ * le gère à leur place (parole, micros, retraits).
  */
 export class CallRoom {
   private readonly participants = new Map<string, StoredParticipant>();
@@ -135,6 +139,7 @@ export class CallRoom {
 
     this.history ??= {
       startedAt: now,
+      hostId: this.isDirect || user.isGuest ? null : user.id,
       answeredAt: null,
       users: new Map(),
       hadVideo: false,
@@ -318,9 +323,22 @@ export class CallRoom {
     };
   }
 
-  private roleOf(user: ChatUser): CallRole {
+  /** Sa place dans l'appel : son rôle dans le groupe, hôte, ou invité. */
+  roleOf(user: ChatUser): CallRole {
     if (user.isGuest) return 'guest';
-    return this.current.rolesByUser[user.id] ?? 'member';
+    const role = this.current.rolesByUser[user.id] ?? 'member';
+    return role === 'member' && user.id === this.history?.hostId
+      ? 'host'
+      : role;
+  }
+
+  /**
+   * Le rôle qui lui donne la main sur l'appel, selon qui y est : l'hôte la
+   * perd tant que le propriétaire ou un administrateur est présent.
+   */
+  authorityOf(user: ChatUser): CallRole {
+    const present = this.list().map((participant) => participant.role);
+    return callAuthority(this.roleOf(user), present);
   }
 
   /**

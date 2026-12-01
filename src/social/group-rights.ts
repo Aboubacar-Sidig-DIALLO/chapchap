@@ -200,26 +200,66 @@ export function confirmsGroupName(typed: string, groupName: string): boolean {
   );
 }
 
-/** Place de chacun dans un appel de groupe : ses rôles, ou invité (extérieur). */
-export type CallRole = GroupRole | 'guest';
+/**
+ * Place de chacun dans un appel de groupe : son rôle dans le groupe, hôte
+ * (le simple membre qui a lancé l'appel), ou invité (extérieur).
+ */
+export type CallRole = GroupRole | 'host' | 'guest';
+
+/** Ceux qui peuvent gérer un direct, du plus haut au plus bas. */
+export type CallManagerRole = 'owner' | 'admin' | 'host';
 
 const CALL_RANK: Record<CallRole, number> = {
   guest: 0,
   member: 1,
-  admin: 2,
-  owner: 3,
+  host: 2,
+  admin: 3,
+  owner: 4,
 };
 
+export function managesCall(
+  role: CallRole | undefined,
+): role is CallManagerRole {
+  return role === 'owner' || role === 'admin' || role === 'host';
+}
+
 /**
- * Pendant un appel de groupe, `actor` peut-il couper le micro de `target`
- * ou le retirer de l'appel ? Propriétaire et administrateurs seulement, et
- * jamais sur plus haut ou égal : un administrateur gère les membres et les
- * invités, le propriétaire tout le monde, et nul ne gère le propriétaire.
+ * Le rôle qui donne la main sur le direct, selon qui y est : l'hôte ne le
+ * gère qu'en l'absence du propriétaire et des administrateurs ; sinon, il y
+ * est un membre comme un autre.
+ */
+export function callAuthority(
+  role: CallRole,
+  present: readonly CallRole[],
+): CallRole {
+  if (role !== 'host') return role;
+  const managerIsHere = present.some(
+    (other) => other === 'owner' || other === 'admin',
+  );
+  return managerIsHere ? 'member' : role;
+}
+
+/**
+ * Pendant un appel de groupe, `actor` (rôle qui a la main, voir
+ * `callAuthority`) peut-il couper le micro de `target` ou le retirer de
+ * l'appel ? Jamais sur plus haut ou égal : propriétaire, puis
+ * administrateurs, puis hôte ; nul ne gère le propriétaire.
  */
 export function canModerateCall(
   actor: CallRole | undefined,
   target: CallRole,
 ): boolean {
-  if (actor !== 'owner' && actor !== 'admin') return false;
-  return CALL_RANK[actor] > CALL_RANK[target];
+  return managesCall(actor) && CALL_RANK[actor] > CALL_RANK[target];
+}
+
+/**
+ * `actor` peut-il défaire ce qu'a décidé `author` (un micro bloqué, le tour
+ * de parole) ? Seulement s'il gère le direct et n'est pas moins haut : un
+ * hôte ne lève pas ce qu'un administrateur a imposé.
+ */
+export function canOverrule(
+  actor: CallRole | undefined,
+  author: CallRole,
+): boolean {
+  return managesCall(actor) && CALL_RANK[actor] >= CALL_RANK[author];
 }

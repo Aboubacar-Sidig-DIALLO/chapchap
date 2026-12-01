@@ -2,7 +2,9 @@ import {
   actionsOfMessage,
   ALL_ALLOWED,
   canInvite,
+  callAuthority,
   canModerateCall,
+  canOverrule,
   confirmsGroupName,
   restrictionError,
   rightsOf,
@@ -126,6 +128,33 @@ describe('group rights', () => {
       expect(canModerateCall('guest', 'guest')).toBe(false);
       expect(canModerateCall(undefined, 'member')).toBe(false);
       expect(canModerateCall('owner', 'owner')).toBe(false);
+    });
+
+    it("laisse l'hôte gérer membres et invités, sous le propriétaire et les administrateurs", () => {
+      expect(canModerateCall('host', 'member')).toBe(true);
+      expect(canModerateCall('host', 'guest')).toBe(true);
+      expect(canModerateCall('host', 'admin')).toBe(false);
+      expect(canModerateCall('admin', 'host')).toBe(true);
+      expect(canModerateCall('owner', 'host')).toBe(true);
+    });
+  });
+
+  describe('callAuthority', () => {
+    it("ne donne la main à l'hôte qu'en l'absence du propriétaire et des administrateurs", () => {
+      expect(callAuthority('host', ['host', 'member', 'guest'])).toBe('host');
+      expect(callAuthority('host', ['host', 'admin'])).toBe('member');
+      expect(callAuthority('host', ['host', 'owner'])).toBe('member');
+      expect(callAuthority('admin', ['admin', 'owner'])).toBe('admin');
+    });
+  });
+
+  describe('canOverrule', () => {
+    it('ne laisse pas défaire une décision venue de plus haut', () => {
+      expect(canOverrule('host', 'host')).toBe(true);
+      expect(canOverrule('host', 'admin')).toBe(false);
+      expect(canOverrule('admin', 'host')).toBe(true);
+      expect(canOverrule('owner', 'admin')).toBe(true);
+      expect(canOverrule('member', 'member')).toBe(false);
     });
   });
 });

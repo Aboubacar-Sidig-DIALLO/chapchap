@@ -17,13 +17,15 @@ export interface CallParticipant extends CallMedia {
   peerId: string;
   user: ChatUser;
   /**
-   * Sa place dans le groupe (ou invité) : qui peut couper son micro ou le
-   * retirer (`canModerateCall`). Entre amis : `member`.
+   * Sa place dans le groupe, hôte (le membre qui a lancé l'appel) ou
+   * invité : qui peut couper son micro ou le retirer (`canModerateCall`).
+   * L'hôte n'a la main qu'en l'absence du propriétaire et des
+   * administrateurs (`callAuthority`). Entre amis : `member`.
    */
   role: CallRole;
   /**
-   * Micro coupé par un propriétaire ou administrateur (qui) : seuls eux
-   * peuvent le réactiver. `null` : chacun gère son micro.
+   * Micro coupé par qui gère le direct (qui) : seuls ceux qui le gèrent, et
+   * pas moins haut que lui, peuvent le réactiver. `null` : il gère son micro.
    */
   micLockedBy: ChatUser | null;
   /** Date ISO 8601 d'arrivée dans le direct. */

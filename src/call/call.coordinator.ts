@@ -165,7 +165,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     if (action === 'request' && me.micLockedBy) {
       return {
         ok: false,
-        error: `${me.micLockedBy.name} a coupé votre micro : seuls le propriétaire ou un administrateur peuvent vous donner la parole`,
+        error: `${me.micLockedBy.name} a coupé votre micro : seul qui gère le direct peut vous donner la parole`,
       };
     }
     if (action === 'release' && floor.speakerId !== me.user.id) {
