@@ -24,6 +24,11 @@ import {
   signInCode,
 } from './sign-in-code/sign-in-code.plugin';
 import { passkeys } from './passkeys';
+import {
+  DISABLED_RESET_LINK_PATHS,
+  PASSWORD_RESET_COMPLETE_PATH,
+  passwordReset,
+} from './password-reset/password-reset.plugin';
 import { passwords, SET_PASSWORD_PATH } from './passwords.plugin';
 import { devices } from './devices/devices.plugin';
 import { knownDevices } from './known-devices/known-devices.plugin';
@@ -92,7 +97,9 @@ async function isAdminEmailChange(
  *   ne devient de confiance que si on le demande (« Se souvenir de cet appareil ») ;
  * - connexion par email seul, depuis un appareil de confiance seulement
  *   (`./email-only.plugin.ts`, `./known-devices/`) ;
- * - clé d'accès ou QR code, en complément.
+ * - clé d'accès ou QR code, en complément ;
+ * - mot de passe oublié : code par email, puis nouveau mot de passe
+ *   (`./password-reset/`).
  *
  * Administrateurs : toujours email et mot de passe. Ils gèrent les comptes
  * avec le plugin Admin de Better Auth (`/api/auth/admin/*`) ; le premier se
@@ -106,7 +113,7 @@ export const auth = betterAuth({
   // Seul le front a le droit d'appeler l'API d'authentification (protection CSRF).
   trustedOrigins: [CLIENT_ORIGIN],
   // Routes de Better Auth inutilisées ici, qui ouvriraient d'autres portes.
-  disabledPaths: DISABLED_EMAIL_LINK_PATHS,
+  disabledPaths: [...DISABLED_EMAIL_LINK_PATHS, ...DISABLED_RESET_LINK_PATHS],
 
   // Actif aussi en développement (par défaut : production seulement). Les
   // routes à mot de passe sont freinées contre les essais en série.
@@ -133,7 +140,7 @@ export const auth = betterAuth({
     requireEmailVerification: true,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
-    revokeSessionsOnPasswordReset: true,
+    // Mot de passe oublié : par code, avec son propre plugin (`password-reset/`).
   },
 
   session: {
@@ -219,6 +226,9 @@ export const auth = betterAuth({
     emailOnly(),
     // Mot de passe du compte : statut, premier mot de passe (`passwords.plugin.ts`).
     passwords(),
+    // « Mot de passe oublié ? » : code par email, puis nouveau mot de passe ;
+    // tout est fermé derrière (sessions, appareils de confiance).
+    passwordReset(),
     // Refuse un mot de passe déjà divulgué dans une fuite connue ; seul le
     // début de son empreinte SHA-1 quitte le serveur (k-anonymat).
     haveIBeenPwned({
@@ -226,6 +236,7 @@ export const auth = betterAuth({
         '/sign-up/email',
         '/change-password',
         SET_PASSWORD_PATH,
+        PASSWORD_RESET_COMPLETE_PATH,
         '/admin/create-user',
         '/admin/set-user-password',
       ],

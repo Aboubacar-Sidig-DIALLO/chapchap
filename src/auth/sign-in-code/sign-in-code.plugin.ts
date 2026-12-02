@@ -4,7 +4,6 @@ import type {
   User,
 } from 'better-auth';
 import {
-  APIError,
   createAuthEndpoint,
   createAuthMiddleware,
   formCsrfMiddleware,
@@ -13,16 +12,9 @@ import {
 import { deleteSessionCookie, setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 import { CLIENT_ORIGIN } from '../../config';
-import { mailer } from '../../mail/mailer';
 import type { MailMessage } from '../../mail/mail.types';
-import {
-  existingAccountSignUpEmail,
-  signInCodeEmail,
-  verificationCodeEmail,
-} from '../../mail/templates/auth-emails';
+import { existingAccountSignUpEmail } from '../../mail/templates/auth-emails';
 import { AUTH_ERROR } from '../auth.constants';
-import { deviceLabel } from '../device-label';
-import { requestIp, requestOrigin } from '../devices/session-hooks';
 import {
   asksToTrust,
   isTrustedHere,
@@ -31,21 +23,23 @@ import {
 import { isAdmin } from '../roles';
 import { isImpersonated } from '../session-guards';
 import {
+  authError,
+  CHALLENGE_EXPIRED,
+  checkCode,
+  clearChallengeCookie,
+  codeEmail,
+  currentChallenge,
+  dispatch,
+  resendIn,
+  startChallenge,
+  writeChallengeId,
+} from './challenge';
+import {
   type SignInChallenge,
   type SignInCodePurpose,
   signInChallengeStore,
 } from './sign-in-challenge-store';
-import {
-  hashSignInCode,
-  newChallengeId,
-  newSignInCode,
-  signInCodeMatches,
-} from './sign-in-code';
-import {
-  SIGN_IN_CODE_COOKIE,
-  SIGN_IN_CODE_MAX_ATTEMPTS,
-  SIGN_IN_CODE_TTL_SECONDS,
-} from './sign-in-code.constants';
+import { hashSignInCode, newSignInCode } from './sign-in-code';
 
 const PASSWORD_SIGN_IN_PATH = '/sign-in/email';
 /**
@@ -70,77 +64,20 @@ export const DISABLED_EMAIL_LINK_PATHS = [
   '/verify-email',
 ];
 
-const TTL_MINUTES = SIGN_IN_CODE_TTL_SECONDS / 60;
-
-function error(
-  code: string,
-  message: string,
-  status: 'FORBIDDEN' | 'BAD_REQUEST' = 'BAD_REQUEST',
-) {
-  return new APIError(status, { code, message });
-}
-
-const CODE_REQUIRED = error(
+const CODE_REQUIRED = authError(
   AUTH_ERROR.SIGN_IN_CODE_REQUIRED,
   'Nouvel appareil : saisissez le code envoyé par email',
   'FORBIDDEN',
 );
-const EMAIL_NOT_VERIFIED = error(
+const EMAIL_NOT_VERIFIED = authError(
   AUTH_ERROR.EMAIL_NOT_VERIFIED,
   'Confirmez votre adresse avec le code envoyé par email',
   'FORBIDDEN',
 );
-const EXPIRED = error(
-  AUTH_ERROR.SIGN_IN_CODE_EXPIRED,
-  'Cette demande a expiré : reconnectez-vous',
-);
 
-/** Cookie de la demande en cours : mêmes réglages que la session (httpOnly, `secure`…). */
-function challengeCookie(ctx: GenericEndpointContext) {
-  return ctx.context.createAuthCookie(SIGN_IN_CODE_COOKIE, {
-    maxAge: SIGN_IN_CODE_TTL_SECONDS,
-  });
-}
-
-async function readChallengeId(ctx: GenericEndpointContext) {
-  const { name } = challengeCookie(ctx);
-  return (await ctx.getSignedCookie(name, ctx.context.secret)) || null;
-}
-
-async function writeChallengeId(ctx: GenericEndpointContext, id: string) {
-  const { name, attributes } = challengeCookie(ctx);
-  await ctx.setSignedCookie(name, id, ctx.context.secret, attributes);
-}
-
-function clearChallengeCookie(ctx: GenericEndpointContext) {
-  const { name, attributes } = challengeCookie(ctx);
-  ctx.setCookie(name, '', { ...attributes, maxAge: 0 });
-}
-
-/** L'email du code, selon la raison de la demande. */
-function codeEmail(
-  ctx: GenericEndpointContext,
-  user: User,
-  code: string,
-  purpose: SignInCodePurpose,
-): MailMessage {
-  if (purpose !== 'new-device') {
-    return verificationCodeEmail({
-      email: user.email,
-      code,
-      expiresInMinutes: TTL_MINUTES,
-    });
-  }
-  const origin = requestOrigin(ctx);
-  return signInCodeEmail({
-    email: user.email,
-    name: user.name,
-    code,
-    device: deviceLabel(origin.userAgent),
-    location: origin.location,
-    expiresInMinutes: TTL_MINUTES,
-  });
-}
+/** Les demandes qui ouvrent une session (pas le mot de passe oublié). */
+const opensSession = (purpose: SignInCodePurpose) =>
+  purpose !== 'reset-password';
 
 /** Quelqu'un s'inscrit avec cette adresse, qui a déjà un compte : seul son titulaire l'apprend. */
 function existingAccountEmail(user: User): MailMessage {
@@ -149,67 +86,6 @@ function existingAccountEmail(user: User): MailMessage {
     name: user.name,
     signInUrl: `${CLIENT_ORIGIN}/connexion?email=${encodeURIComponent(user.email)}`,
   });
-}
-
-/**
- * Envoie l'email de la demande, sous les plafonds d'envoi : destinataire
- * (attente de plus en plus longue), adresse IP, total de l'application.
- * Dit s'il est parti, et quand un nouveau pourra être demandé.
- */
-async function dispatch(
-  ctx: GenericEndpointContext,
-  email: string,
-  message: MailMessage | null,
-) {
-  const decision = await mailer.sendWithinQuota(message, {
-    recipient: email,
-    ip: requestIp(ctx),
-  });
-  const waitSeconds = decision.allowed ? decision.nextIn : decision.retryIn;
-  return {
-    isSent: decision.allowed,
-    resendAt: new Date(Date.now() + waitSeconds * 1000).toISOString(),
-  };
-}
-
-interface ChallengeOptions {
-  /** Adresse où part l'email. */
-  email: string;
-  /** Le compte qui recevra la session ; `null` : demande leurre, qui n'aboutit jamais. */
-  user: User | null;
-  purpose: SignInCodePurpose;
-  trust: boolean;
-  /** L'email à envoyer (par défaut, le code du compte) ; `null` : rien, mais compté. */
-  message?: MailMessage | null;
-}
-
-/**
- * Ouvre une demande de code pour ce navigateur : son empreinte est gardée en
- * base, l'identifiant de la demande dans un cookie signé, et l'email part —
- * sauf plafond atteint : la demande existe quand même, et le code pourra être
- * redemandé plus tard (`/sign-in-code/status` dit quand).
- */
-async function startChallenge(
-  ctx: GenericEndpointContext,
-  { email, user, purpose, trust, message }: ChallengeOptions,
-) {
-  const challengeId = newChallengeId();
-  const code = newSignInCode();
-  const outgoing =
-    message !== undefined
-      ? message
-      : user && codeEmail(ctx, user, code, purpose);
-  const delivery = await dispatch(ctx, email, outgoing);
-  await signInChallengeStore.create(challengeId, {
-    userId: user?.id ?? null,
-    email,
-    codeHash: hashSignInCode(ctx.context.secret, challengeId, code),
-    attempts: 0,
-    trust,
-    purpose,
-    ...delivery,
-  });
-  await writeChallengeId(ctx, challengeId);
 }
 
 /**
@@ -232,38 +108,6 @@ const signUpResponseSchema = z.object({ user: z.object({ id: z.string() }) });
 function emailFromBody(ctx: GenericEndpointContext): string | null {
   const parsed = credentialsSchema.safeParse(ctx.body);
   return parsed.success ? parsed.data.email.trim().toLowerCase() : null;
-}
-
-/** La demande en cours de ce navigateur, ou une erreur « expirée » (cookie effacé). */
-async function currentChallenge(ctx: GenericEndpointContext) {
-  const challengeId = await readChallengeId(ctx);
-  const stored = challengeId && (await signInChallengeStore.find(challengeId));
-  if (!challengeId || !stored) {
-    clearChallengeCookie(ctx);
-    throw EXPIRED;
-  }
-  return { challengeId, stored };
-}
-
-/** Secondes avant qu'un nouveau code puisse être demandé (0 : tout de suite). */
-function resendIn(data: SignInChallenge) {
-  return Math.max(
-    0,
-    Math.ceil((Date.parse(data.resendAt) - Date.now()) / 1000),
-  );
-}
-
-/** Plus d'essai possible : la demande est annulée, il faut se reconnecter. */
-async function abandon(
-  ctx: GenericEndpointContext,
-  challengeId: string,
-): Promise<never> {
-  await signInChallengeStore.remove(challengeId);
-  clearChallengeCookie(ctx);
-  throw error(
-    AUTH_ERROR.SIGN_IN_CODE_TOO_MANY_ATTEMPTS,
-    "Trop d'essais : reconnectez-vous pour recevoir un nouveau code",
-  );
 }
 
 /**
@@ -413,38 +257,17 @@ export const signInCode = () =>
           body: z.object({ code: z.string().trim().max(16) }),
         },
         async (ctx) => {
-          const { challengeId, stored } = await currentChallenge(ctx);
+          const challenge = await currentChallenge(ctx, opensSession);
+          const stored = await checkCode(ctx, challenge, ctx.body.code);
           const { data } = stored;
-          if (data.attempts >= SIGN_IN_CODE_MAX_ATTEMPTS) {
-            return abandon(ctx, challengeId);
-          }
-
-          const isRight =
-            data.userId !== null &&
-            signInCodeMatches(
-              data.codeHash,
-              ctx.context.secret,
-              challengeId,
-              ctx.body.code,
-            );
-          if (!isRight) {
-            const attempts = data.attempts + 1;
-            await signInChallengeStore.replace(stored, { ...data, attempts });
-            if (attempts >= SIGN_IN_CODE_MAX_ATTEMPTS) {
-              return abandon(ctx, challengeId);
-            }
-            throw error(
-              AUTH_ERROR.SIGN_IN_CODE_INVALID,
-              "Ce n'est pas le bon code",
-            );
-          }
           // Deux envois simultanés du bon code : un seul ouvre une session.
-          if (!(await signInChallengeStore.consume(stored))) throw EXPIRED;
+          if (!(await signInChallengeStore.consume(stored)))
+            throw CHALLENGE_EXPIRED;
           clearChallengeCookie(ctx);
 
           const { internalAdapter } = ctx.context;
           const found = await internalAdapter.findUserById(data.userId!);
-          if (!found) throw EXPIRED;
+          if (!found) throw CHALLENGE_EXPIRED;
           // Le code est arrivé dans la boîte : l'adresse est vérifiée.
           const user = found.emailVerified
             ? found
@@ -475,7 +298,7 @@ export const signInCode = () =>
           const { challengeId, stored } = await currentChallenge(ctx);
           const { data } = stored;
           if (resendIn(data) > 0) {
-            throw error(
+            throw authError(
               AUTH_ERROR.SIGN_IN_CODE_RESEND_TOO_SOON,
               'Un code vient de partir : patientez un instant',
             );
@@ -496,12 +319,14 @@ export const signInCode = () =>
                 ...delivery,
                 codeHash: hashSignInCode(ctx.context.secret, challengeId, code),
                 attempts: 0,
+                // Nouveau code : il reste à le saisir.
+                isVerified: false,
               }
             : { ...data, resendAt: delivery.resendAt };
           const isSaved = await signInChallengeStore.replace(stored, next, {
             renew: delivery.isSent,
           });
-          if (!isSaved) throw EXPIRED;
+          if (!isSaved) throw CHALLENGE_EXPIRED;
           if (delivery.isSent) await writeChallengeId(ctx, challengeId);
 
           return ctx.json({

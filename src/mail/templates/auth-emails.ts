@@ -188,3 +188,114 @@ export function existingAccountSignUpEmail({
     }),
   };
 }
+
+/**
+ * Mot de passe oublié : le code qui permet d'en choisir un nouveau. Il ne
+ * dit rien de plus que l'adresse saisie : s'il n'y est pour rien, le
+ * titulaire n'a qu'à l'ignorer, son mot de passe ne change pas.
+ */
+export function passwordResetCodeEmail({
+  email,
+  name,
+  code,
+  device,
+  location,
+  expiresInMinutes,
+}: {
+  email: string;
+  name: string;
+  code: string;
+  device: string;
+  location: string | null;
+  expiresInMinutes: number;
+}): MailMessage {
+  const title = 'Réinitialiser votre mot de passe';
+  const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
+  const from = location ? `${device} · ${location}` : device;
+  const notYou =
+    "Vous n'avez rien demandé ? Ignorez cet email : votre mot de passe ne change pas sans ce code. Ne le communiquez à personne, pas même à quelqu'un qui se dirait de l'équipe.";
+
+  return {
+    to: { email, name },
+    subject: `${spaced} — réinitialisation du mot de passe ${APP_NAME}`,
+    category: 'Mot de passe oublié',
+    text: [
+      `Bonjour ${name},`,
+      '',
+      `Un nouveau mot de passe a été demandé pour votre compte, depuis : ${from}.`,
+      `Votre code : ${code} (valable ${expiresInMinutes} minutes).`,
+      '',
+      notYou,
+    ].join('\n'),
+    html: renderLayout({
+      preheader: `Votre code : ${code}. Il expire dans ${expiresInMinutes} minutes.`,
+      title,
+      body: `Bonjour ${escapeHtml(name)},<br><br>
+        Un nouveau mot de passe a été demandé pour votre compte, depuis&nbsp;:
+        <div style="margin:14px 0;padding:12px 16px;background:#f4f4f5;border-radius:16px;color:#18181b"><strong>${escapeHtml(from)}</strong></div>
+        Saisissez ce code dans l'application pour en choisir un nouveau&nbsp;:
+        <div style="margin:16px 0 8px;font-size:34px;font-weight:700;letter-spacing:8px;color:#18181b;font-family:'SF Mono',Menlo,Consolas,monospace">${escapeHtml(code)}</div>
+        <span style="font-size:13px;color:#71717a">Il expire dans ${expiresInMinutes} minutes.</span>`,
+      footnote: `<strong>${escapeHtml(notYou)}</strong>`,
+    }),
+  };
+}
+
+/**
+ * Le mot de passe vient d'être changé par « Mot de passe oublié » : toutes
+ * les sessions ont été fermées, et les appareils de confiance oubliés. Si ce
+ * n'est pas lui, le titulaire doit le savoir tout de suite.
+ */
+export function passwordChangedEmail({
+  email,
+  name,
+  device,
+  location,
+  at,
+  resetUrl,
+}: {
+  email: string;
+  name: string;
+  device: string;
+  location: string | null;
+  at: Date;
+  resetUrl: string;
+}): MailMessage {
+  const when = new Intl.DateTimeFormat('fr-FR', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: 'Europe/Paris',
+  }).format(at);
+  const where = location ? ` · ${location}` : '';
+  const title = 'Votre mot de passe a été changé';
+  const advice =
+    "Ce n'est pas vous ? Quelqu'un a accès à votre boîte mail : sécurisez-la d'abord, puis choisissez un nouveau mot de passe avec « Mot de passe oublié ».";
+
+  return {
+    to: { email, name },
+    subject: `${title} — ${APP_NAME}`,
+    category: 'Mot de passe changé',
+    text: [
+      `Bonjour ${name},`,
+      '',
+      `Le mot de passe de votre compte a été changé depuis : ${device}${where}, le ${when}.`,
+      'Par sécurité, vos autres appareils ont été déconnectés et ne sont plus de confiance.',
+      '',
+      advice,
+      resetUrl,
+    ].join('\n'),
+    html: renderLayout({
+      preheader: `${device}${where}, le ${when}`,
+      title,
+      body: `Bonjour ${escapeHtml(name)},<br><br>
+        Le mot de passe de votre compte a été changé depuis&nbsp;:
+        <div style="margin:14px 0;padding:14px 16px;background:#f4f4f5;border-radius:16px;color:#18181b">
+          <strong>${escapeHtml(device)}</strong>${escapeHtml(where)}<br>
+          <span style="font-size:13px;color:#71717a">le ${escapeHtml(when)}</span>
+        </div>
+        Par sécurité, vos autres appareils ont été déconnectés et ne sont plus de confiance.<br><br>${escapeHtml(advice)}`,
+      action: { label: 'Choisir un nouveau mot de passe', url: resetUrl },
+      footnote: `Cet email de sécurité est envoyé à chaque changement du mot de passe de votre compte ${escapeHtml(APP_NAME)}.`,
+    }),
+  };
+}

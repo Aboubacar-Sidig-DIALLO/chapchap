@@ -10,9 +10,17 @@ import {
  * Pourquoi un code est demandé :
  * - `new-device` : mot de passe juste, mais appareil inconnu du compte ;
  * - `verify-email` : adresse pas encore vérifiée (ancien compte, adresse changée) ;
- * - `sign-up` : compte tout juste créé.
+ * - `sign-up` : compte tout juste créé ;
+ * - `reset-password` : mot de passe oublié (`../password-reset/`) : le code
+ *   n'ouvre pas de session, il permet de choisir un nouveau mot de passe.
  */
-export type SignInCodePurpose = 'new-device' | 'verify-email' | 'sign-up';
+export const SIGN_IN_CODE_PURPOSES = [
+  'new-device',
+  'verify-email',
+  'sign-up',
+  'reset-password',
+] as const;
+export type SignInCodePurpose = (typeof SIGN_IN_CODE_PURPOSES)[number];
 
 const challengeSchema = z.object({
   /** `null` : demande leurre (inscription d'une adresse déjà prise), qui n'aboutit jamais. */
@@ -23,7 +31,9 @@ const challengeSchema = z.object({
   attempts: z.number().int().min(0),
   /** « Se souvenir de cet appareil », demandé avec le mot de passe. */
   trust: z.boolean(),
-  purpose: z.enum(['new-device', 'verify-email', 'sign-up']),
+  purpose: z.enum(SIGN_IN_CODE_PURPOSES),
+  /** Code juste, demande pas encore aboutie (mot de passe oublié : reste à choisir le nouveau). */
+  isVerified: z.boolean().default(false),
   /** Le code en cours est bien parti (sinon, plafond d'envoi atteint : à redemander plus tard). */
   isSent: z.boolean(),
   /** Date ISO 8601 à partir de laquelle un nouveau code peut être demandé. */

@@ -39,9 +39,9 @@ export const AUTH_ERROR = {
   SIGN_IN_CODE_REQUIRED: 'SIGN_IN_CODE_REQUIRED',
   /** Ce n'est pas le bon code (il reste des essais). */
   SIGN_IN_CODE_INVALID: 'SIGN_IN_CODE_INVALID',
-  /** Demande expirée, inconnue ou d'un autre navigateur : il faut se reconnecter. */
+  /** Demande expirée, inconnue ou d'un autre navigateur : il faut recommencer. */
   SIGN_IN_CODE_EXPIRED: 'SIGN_IN_CODE_EXPIRED',
-  /** Trop d'essais : la demande est annulée, il faut se reconnecter. */
+  /** Trop d'essais : la demande est annulée, il faut recommencer. */
   SIGN_IN_CODE_TOO_MANY_ATTEMPTS: 'SIGN_IN_CODE_TOO_MANY_ATTEMPTS',
   /** Un code vient de partir : patienter avant d'en redemander un. */
   SIGN_IN_CODE_RESEND_TOO_SOON: 'SIGN_IN_CODE_RESEND_TOO_SOON',

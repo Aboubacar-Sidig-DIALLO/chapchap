@@ -30,7 +30,10 @@ export async function findPasswordHash(
 }
 
 /** Longueur exigée par la configuration (`emailAndPassword` dans `auth.ts`). */
-function assertPasswordLength(ctx: GenericEndpointContext, password: string) {
+export function assertPasswordLength(
+  ctx: GenericEndpointContext,
+  password: string,
+) {
   const { minPasswordLength, maxPasswordLength } = ctx.context.password.config;
   if (password.length < minPasswordLength) {
     throw new APIError('BAD_REQUEST', {
