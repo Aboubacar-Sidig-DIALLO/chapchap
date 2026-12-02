@@ -24,6 +24,11 @@ import type {
   TalkEndedEvent,
   TalkEvent,
 } from '../talkie/talkie.types';
+import type {
+  TogetherEndedEvent,
+  TogetherEvent,
+  TogetherReactionEvent,
+} from '../talkie/together/together.types';
 import type { ReactionEmoji } from './chat.constants';
 
 export interface ChatUser {
@@ -91,6 +96,21 @@ export interface ChatMessage {
    * serveur : membres, hors auteur, nom présent dans le texte). Absent : personne.
    */
   mentions?: ChatUser[];
+  /**
+   * Vocal « à écouter ensemble » : tant que son auteur ne l'a pas lancé pour
+   * tous, son fichier est retenu par le serveur (`attachments` est vide) et
+   * personne ne peut l'écouter, pas même lui.
+   */
+  premiere?: Premiere;
+}
+
+/** Un vocal à écouter ensemble : ce qu'on en montre avant son lancement. */
+export interface Premiere {
+  /** Durée et forme d'onde, pour la carte scellée (rien du son lui-même). */
+  durationMs: number;
+  waveform: number[];
+  /** Date ISO 8601 de son lancement (ou de sa libération) ; absente : encore scellé. */
+  releasedAt?: string;
 }
 
 /**
@@ -195,6 +215,8 @@ export interface SendMessagePayload {
   viewOnce?: boolean;
   /** Marqué important (vérifié par le serveur : un texte ou un vocal, jamais à vue unique). */
   important?: boolean;
+  /** Vocal à écouter ensemble (vérifié par le serveur : un vocal seul, dans un groupe). */
+  together?: boolean;
   /** Le message auquel on répond (vérifié par le serveur). */
   replyTo?: unknown;
   /** Ids des membres mentionnés (« @Nom ») ; vérifiés par le serveur. */
@@ -303,6 +325,12 @@ export interface ServerToClientEvents extends CallServerEvents {
   'talkie:chunk': (event: TalkChunkEvent) => void;
   /** Il a relâché le micro ; diffusé à tous, orateur compris. */
   'talkie:ended': (event: TalkEndedEvent) => void;
+  /** Écouter ensemble : un vocal démarre pour tous à `startsAt` (heure du serveur). */
+  'together:started': (event: TogetherEvent) => void;
+  /** Une réaction en direct pendant l'écoute (pas renvoyée à son auteur). */
+  'together:reaction': (event: TogetherReactionEvent) => void;
+  /** L'écoute est finie, ou arrêtée pour tous. */
+  'together:ended': (event: TogetherEndedEvent) => void;
   /** Vos messages programmés dans cette conversation, à la connexion puis à chaque changement. */
   'scheduled:list': (messages: ScheduledMessageView[]) => void;
   /** Un de vos messages programmés n'a pas pu partir à son heure. */

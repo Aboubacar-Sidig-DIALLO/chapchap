@@ -9,6 +9,7 @@ export interface RawMessageDraft {
   attachmentIds?: unknown;
   viewOnce?: unknown;
   important?: unknown;
+  together?: unknown;
 }
 
 /** Un message prêt à partir : texte nettoyé, pièces jointes résolues. */
@@ -18,6 +19,8 @@ export interface MessageDraft {
   viewOnce: boolean;
   /** Marqué important (un texte ou un vocal). */
   important: boolean;
+  /** Vocal à écouter ensemble : scellé jusqu’à ce que son auteur le lance pour tous. */
+  together: boolean;
 }
 
 export type DraftParsing =
@@ -26,8 +29,9 @@ export type DraftParsing =
 /**
  * Les règles d'un message, communes à l'envoi immédiat et à l'envoi
  * programmé : longueur, vue unique (pièces jointes seules), « important »
- * (un texte ou un vocal, jamais à vue unique), nombre et existence des pièces jointes, et
- * jamais de message vide.
+ * (un texte ou un vocal, jamais à vue unique), écoute ensemble (un vocal seul,
+ * jamais à vue unique), nombre et existence des pièces jointes, et jamais de
+ * message vide.
  */
 export function parseMessageDraft(
   raw: RawMessageDraft,
@@ -39,6 +43,7 @@ export function parseMessageDraft(
     : [];
   const viewOnce = raw.viewOnce === true;
   const important = raw.important === true;
+  const together = raw.together === true;
 
   if (content.length > MAX_MESSAGE_LENGTH) {
     return { ok: false, error: 'Message trop long' };
@@ -70,5 +75,13 @@ export function parseMessageDraft(
         'Seuls un texte ou un vocal (hors vue unique) peuvent être marqués importants',
     };
   }
-  return { ok: true, content, attachments, viewOnce, important };
+  const isSingleVoice =
+    !content && attachments.length === 1 && Boolean(attachments[0].voice);
+  if (together && (viewOnce || !isSingleVoice)) {
+    return {
+      ok: false,
+      error: 'Seul un vocal, seul et sans vue unique, s’écoute ensemble',
+    };
+  }
+  return { ok: true, content, attachments, viewOnce, important, together };
 }

@@ -239,7 +239,14 @@ export class ChatGateway
       this.attachmentsService.resolve(ids),
     );
     if (!draft.ok) return draft;
-    const { content, attachments, viewOnce, important } = draft;
+    const { content, attachments, viewOnce, important, together } = draft;
+    // Écouter ensemble a besoin d'un public : celui d'un groupe.
+    if (together && conversation.type !== 'group') {
+      return {
+        ok: false,
+        error: "L'écoute ensemble se choisit dans un groupe",
+      };
+    }
     const reply = parseReplyTo(payload.replyTo, (id) =>
       this.store(client).find(id),
     );
@@ -274,12 +281,13 @@ export class ChatGateway
         ...(important && { important: true as const }),
         ...(mentions.length > 0 && { mentions }),
       },
-      { recipientIds: recipientsOf(conversation, user.id), viewOnce },
+      { recipientIds: recipientsOf(conversation, user.id), viewOnce, together },
     );
 
     if (isNew) {
       this.attachmentsService.expireAt(attachments, message.expiresAt);
-      if (viewOnce) this.attachmentsService.seal(attachments);
+      // Vue unique, ou vocal à écouter ensemble : l'adresse publique ne sert pas le fichier.
+      if (viewOnce || together) this.attachmentsService.seal(attachments);
       client.to(conversation.key).emit('message:new', message);
       notifyNewMessage(this.socialGateway, conversation, message);
     }

@@ -23,6 +23,8 @@ export interface PushNotification {
 export type MessagePreview =
   | { type: 'text'; important?: boolean }
   | { type: 'voice'; durationMs: number; important?: boolean }
+  /** Vocal à écouter ensemble, pas encore lancé. */
+  | { type: 'premiere'; durationMs: number }
   | { type: 'photo'; count: number }
   | { type: 'file'; count: number }
   /** Vue unique : son genre seulement (le premier, s'il y en a plusieurs). */

@@ -16,6 +16,19 @@ import { toViewOnceItem } from './view-once';
 
 const HISTORY_LIMIT = 200;
 
+/**
+ * Un vocal à écouter ensemble, avant son lancement : le message ne garde que
+ * sa durée et sa forme d'onde, le fichier reste au serveur.
+ */
+function premiereOf(attachments: Attachment[]): Partial<ChatMessage> {
+  const voice = attachments.find((attachment) => attachment.voice)?.voice;
+  if (!voice) return {};
+  return {
+    attachments: [],
+    premiere: { durationMs: voice.durationMs, waveform: voice.waveform },
+  };
+}
+
 /** Résultat d'un changement demandé par l'auteur : refusé, avec la raison. */
 export type AuthorChange<T> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -34,6 +47,7 @@ export type NewMessage = Omit<
   | 'listenProgress'
   | 'reactions'
   | 'viewOnce'
+  | 'premiere'
 >;
 
 /** Ce que le serveur garde pour lui d'un message à vue unique. */
@@ -62,6 +76,11 @@ interface NewMessageOptions {
    * restent alors ici, seule leur annonce est diffusée.
    */
   viewOnce?: boolean;
+  /**
+   * Vocal à écouter ensemble : son fichier reste ici, scellé, jusqu’à ce que
+   * son auteur le lance pour tous (`releasePremiere`).
+   */
+  together?: boolean;
 }
 
 /** Résultat de l'ouverture d'un message à vue unique. */
@@ -83,6 +102,8 @@ export class ConversationStore {
   private messages: ChatMessage[] = [];
   /** Pièces jointes des messages à vue unique, par id de message. */
   private readonly viewOnceSecrets = new Map<string, ViewOnceSecret>();
+  /** Fichier des vocaux à écouter ensemble, pas encore lancés, par id de message. */
+  private readonly premiereSecrets = new Map<string, Attachment[]>();
   private readonly receipts = new Map<string, ReadReceipt>();
   private lastSeq = 0;
 
@@ -119,7 +140,7 @@ export class ConversationStore {
   pruneExpired(now = Date.now()): boolean {
     this.messages = this.messages.filter((message) => {
       const isAlive = Date.parse(message.expiresAt) > now;
-      if (!isAlive) this.viewOnceSecrets.delete(message.id);
+      if (!isAlive) this.forgetSecrets(message.id);
       return isAlive;
     });
     return this.isEmpty();
@@ -137,7 +158,7 @@ export class ConversationStore {
    */
   addMessage(
     input: NewMessage,
-    { recipientIds, viewOnce = false }: NewMessageOptions,
+    { recipientIds, viewOnce = false, together = false }: NewMessageOptions,
   ): { message: ChatMessage; isNew: boolean } {
     const existing = this.find(input.id);
     if (existing) return { message: existing, isNew: false };
@@ -158,6 +179,7 @@ export class ConversationStore {
           openedBy: [],
         },
       }),
+      ...(together && premiereOf(input.attachments)),
       seq: ++this.lastSeq,
       expiresAt: new Date(
         Date.parse(input.createdAt) + lifetimeMs,
@@ -174,9 +196,10 @@ export class ConversationStore {
         recipientIds: new Set(waitingFor),
       });
     }
+    if (together) this.premiereSecrets.set(message.id, input.attachments);
     if (this.messages.length > HISTORY_LIMIT) {
       const oldest = this.messages.shift();
-      if (oldest) this.viewOnceSecrets.delete(oldest.id);
+      if (oldest) this.forgetSecrets(oldest.id);
     }
 
     return { message, isNew: true };
@@ -275,11 +298,50 @@ export class ConversationStore {
     return { ok: true, attachments: secret.attachments, isExhausted };
   }
 
-  /** Ses pièces jointes, y compris celles, gardées ici, d'une vue unique. */
+  /**
+   * L'auteur lance (ou libère) son vocal à écouter ensemble : son fichier
+   * rejoint le message, pour tous. Renvoie le message à rediffuser et le
+   * fichier à desceller.
+   */
+  releasePremiere(
+    messageId: string,
+    author: ChatUser,
+    now = Date.now(),
+  ): AuthorChange<{ message: ChatMessage; attachments: Attachment[] }> {
+    const message = this.find(messageId);
+    const attachments = this.premiereSecrets.get(messageId);
+    if (!message?.premiere || message.deletedBy || !attachments) {
+      return { ok: false, error: 'Ce vocal a déjà été lancé' };
+    }
+    if (message.author.id !== author.id) {
+      return {
+        ok: false,
+        error: `Seul ${message.author.name} peut le lancer pour tous`,
+      };
+    }
+
+    this.premiereSecrets.delete(messageId);
+    message.attachments = attachments;
+    message.premiere = {
+      ...message.premiere,
+      releasedAt: new Date(now).toISOString(),
+    };
+    return { ok: true, message, attachments };
+  }
+
+  /** Ses pièces jointes, y compris celles gardées ici (vue unique, vocal pas encore lancé). */
   private attachmentsOf(message: ChatMessage): Attachment[] {
     return (
-      this.viewOnceSecrets.get(message.id)?.attachments ?? message.attachments
+      this.viewOnceSecrets.get(message.id)?.attachments ??
+      this.premiereSecrets.get(message.id) ??
+      message.attachments
     );
+  }
+
+  /** Le message n'est plus : ce qu'on gardait pour lui non plus. */
+  private forgetSecrets(messageId: string) {
+    this.viewOnceSecrets.delete(messageId);
+    this.premiereSecrets.delete(messageId);
   }
 
   /**
@@ -389,7 +451,7 @@ export class ConversationStore {
 
     const attachments = this.attachmentsOf(found.message);
     this.messages = this.messages.filter((item) => item.id !== messageId);
-    this.viewOnceSecrets.delete(messageId);
+    this.forgetSecrets(messageId);
     return { ok: true, attachments };
   }
 
@@ -447,8 +509,12 @@ export class ConversationStore {
     if (message.author.id !== author.id) return { ok: false, error: NOT_YOURS };
 
     const [previous] = message.attachments;
+    // Un vocal à écouter ensemble ne se complète pas : on l'a lancé tel quel.
     const isPlainVoice =
-      !message.viewOnce && !message.content && message.attachments.length === 1;
+      !message.viewOnce &&
+      !message.premiere &&
+      !message.content &&
+      message.attachments.length === 1;
     if (!isPlainVoice || !previous.voice || !voice.voice) {
       return { ok: false, error: 'Seul un vocal peut être complété' };
     }
@@ -517,7 +583,7 @@ export class ConversationStore {
 
     const { author } = message;
     const attachments = this.attachmentsOf(message);
-    this.viewOnceSecrets.delete(messageId);
+    this.forgetSecrets(messageId);
     Object.assign(message, {
       content: '',
       attachments: [],
@@ -525,6 +591,7 @@ export class ConversationStore {
       listenedBy: [],
       listenProgress: [],
       viewOnce: undefined,
+      premiere: undefined,
       deletedBy: by,
     } satisfies Partial<ChatMessage>);
     return { author, attachments };

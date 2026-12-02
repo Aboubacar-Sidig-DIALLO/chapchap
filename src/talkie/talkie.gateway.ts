@@ -22,6 +22,7 @@ import { QuietModeService } from '../quiet-mode/quiet-mode.service';
 import { MAX_CHUNK_BYTES, TALK_IDLE_TIMEOUT_MS } from './talkie.constants';
 import { TalkieService, type Talk } from './talkie.service';
 import type { TalkStartAck } from './talkie.types';
+import { TogetherService } from './together/together.service';
 
 type TalkieServer = Server<
   Record<string, never>,
@@ -78,6 +79,7 @@ export class TalkieGateway
     private readonly chatService: ChatService,
     private readonly conversationAccess: ConversationAccessService,
     private readonly quietMode: QuietModeService,
+    private readonly together: TogetherService,
   ) {}
 
   onModuleDestroy() {
@@ -132,6 +134,10 @@ export class TalkieGateway
       ? restrictionError(rights, ['voice'])
       : "Vous n'avez plus accès à cette conversation";
     if (forbidden) return { ok: false, reason: 'forbidden', error: forbidden };
+
+    // Une seule chose en direct à la fois : pendant une écoute ensemble, le vocal part normalement.
+    const listening = this.together.current(conversation.key);
+    if (listening) return { ok: false, reason: 'together', by: listening.by };
 
     const present = this.chatService
       .getOnlineUsers(conversation.key)

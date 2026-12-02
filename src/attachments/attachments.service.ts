@@ -269,6 +269,14 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Vocal à écouter ensemble, lancé par son auteur : l'adresse publique le sert de nouveau. */
+  unseal(attachments: Attachment[]) {
+    for (const { id } of attachments) {
+      const stored = this.attachments.get(id);
+      if (stored) stored.sealed = false;
+    }
+  }
+
   /**
    * Un ticket pour télécharger une pièce jointe à vue unique : aléatoire,
    * réservé à `userId`, valable `ttlMs`. Il tient lieu d'adresse.

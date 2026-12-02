@@ -25,6 +25,7 @@ export interface TalkChunkEvent {
  * - `alone` : personne d'autre n'a la conversation ouverte ;
  * - `quiet` : ceux qui l'ont ouverte sont tous en heures calmes (`users`) ;
  * - `busy` : quelqu'un parle déjà (`speaker`) ;
+ * - `together` : une écoute ensemble est en cours (lancée par `by`) ;
  * - `forbidden` : pas le droit d'envoyer de vocal ici (`error`).
  */
 export type TalkStartAck =
@@ -32,4 +33,5 @@ export type TalkStartAck =
   | { ok: false; reason: 'alone' }
   | { ok: false; reason: 'quiet'; users: ChatUser[] }
   | { ok: false; reason: 'busy'; speaker: ChatUser }
+  | { ok: false; reason: 'together'; by: ChatUser }
   | { ok: false; reason: 'forbidden' | 'invalid'; error: string };
