@@ -351,6 +351,8 @@ export class ConversationStore {
     messageId: string,
     author: ChatUser,
     content: string,
+    /** Les mentions du texte corrigé, déjà vérifiées (`parseMentions`). */
+    mentions: ChatUser[],
   ): AuthorChange<{ message: ChatMessage; changed: boolean }> {
     const found = this.findChangeable(messageId, author);
     if (!found.ok) return found;
@@ -368,6 +370,8 @@ export class ConversationStore {
       };
     }
     message.content = content;
+    if (mentions.length > 0) message.mentions = mentions;
+    else delete message.mentions;
     message.editedAt = new Date().toISOString();
     return { ok: true, message, changed: true };
   }

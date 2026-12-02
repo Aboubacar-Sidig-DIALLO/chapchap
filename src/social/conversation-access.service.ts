@@ -12,8 +12,13 @@ import {
   rightsOf,
   roleOf,
 } from './group-rights';
-import type { Blocking, ConversationRights, GroupRole } from './social.types';
-import { pairOf } from './social.utils';
+import type {
+  Blocking,
+  ConversationRights,
+  GroupRole,
+  PublicUser,
+} from './social.types';
+import { pairOf, toPublicUser } from './social.utils';
 
 /** Conversation demandée par le client (il ne fabrique jamais lui-même la clé). */
 export type ConversationRef =
@@ -30,6 +35,11 @@ export interface Conversation {
   photoUrl: string | null;
   /** Membres : l'ami et soi, ou les membres du groupe. */
   memberIds: string[];
+  /**
+   * Les membres d'un groupe (nom, photo) : ceux qu'on peut y mentionner
+   * (« @Nom »). Vide entre amis, où l'on ne mentionne personne.
+   */
+  members: PublicUser[];
   /**
    * Ce que chaque membre peut y faire, à l'ouverture puis à chaque changement
    * du groupe : de quoi adapter l'interface. Avant chaque action, les droits
@@ -179,6 +189,7 @@ export class ConversationAccessService {
           title: friend.name,
           photoUrl: null,
           memberIds: [userId, ref.userId],
+          members: [],
           rightsByUser: {
             [userId]: directRights(blocking),
             [ref.userId]: directRights(seenByOther(blocking)),
@@ -212,7 +223,12 @@ export class ConversationAccessService {
         callTitle: true,
         callDescription: true,
         ...GROUP_PERMISSIONS_SELECT,
-        members: { select: MEMBER_RIGHTS_SELECT },
+        members: {
+          select: {
+            ...MEMBER_RIGHTS_SELECT,
+            user: { select: { id: true, name: true, image: true } },
+          },
+        },
       },
     });
     if (!group) return null;
@@ -229,6 +245,7 @@ export class ConversationAccessService {
       title: group.name,
       photoUrl: GroupPhotosService.url(group.photo),
       memberIds: group.members.map((member) => member.userId),
+      members: group.members.map((member) => toPublicUser(member.user)),
       rightsByUser,
       rolesByUser,
       groupId,

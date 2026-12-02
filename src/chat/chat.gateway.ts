@@ -46,10 +46,12 @@ import {
   targetForOthers,
 } from './message-audience';
 import { MAX_MESSAGE_LENGTH, parseMessageDraft } from './message-draft';
+import { parseMentions } from './mentions';
 import type { MessagePublisher } from './message-publisher';
 import { parseReplyTo } from './replies';
 import type {
   ChatMessage,
+  ChatUser,
   ConversationInfo,
   MessageActionAck,
   SendMessageAck,
@@ -87,7 +89,23 @@ function conversationInfo(
   const role = conversation.rolesByUser[userId] ?? 'member';
   const expiresAt = conversation.expiresAt ?? null;
   const scheduledCall = conversation.scheduledCall ?? null;
-  return { type, title, photoUrl, rights, role, expiresAt, scheduledCall };
+  return {
+    type,
+    title,
+    photoUrl,
+    rights,
+    role,
+    expiresAt,
+    scheduledCall,
+    members: conversation.members,
+  };
+}
+
+/** Les ids des mentions déjà posées, plus ceux que le client ajoute (vérifiés ensuite). */
+function withPreviousMentions(previous: ChatUser[], added: unknown): unknown[] {
+  const ids = previous.map((user) => user.id);
+  const extra: unknown[] = Array.isArray(added) ? added : [];
+  return [...new Set([...ids, ...extra])];
 }
 
 function isUserActivity(value: unknown): value is UserActivity {
@@ -226,6 +244,14 @@ export class ChatGateway
       this.store(client).find(id),
     );
     if (!reply.ok) return reply;
+    const mentioned = parseMentions(
+      payload.mentions,
+      content,
+      conversation.members,
+      user.id,
+    );
+    if (!mentioned.ok) return mentioned;
+    const { mentions } = mentioned;
 
     // L'amitié, l'appartenance au groupe ou une autorisation a pu changer
     // depuis la connexion : les droits sont relus à chaque envoi.
@@ -246,6 +272,7 @@ export class ChatGateway
         createdAt: new Date().toISOString(),
         ...(reply.replyTo && { replyTo: reply.replyTo }),
         ...(important && { important: true as const }),
+        ...(mentions.length > 0 && { mentions }),
       },
       { recipientIds: recipientsOf(conversation, user.id), viewOnce },
     );
@@ -300,10 +327,11 @@ export class ChatGateway
     @ConnectedSocket() client: ChatSocket,
     @MessageBody() payload: unknown,
   ): Promise<MessageActionAck> {
-    const { messageId, content: raw } = (payload ?? {}) as Record<
-      string,
-      unknown
-    >;
+    const {
+      messageId,
+      content: raw,
+      mentions: mentionIds,
+    } = (payload ?? {}) as Record<string, unknown>;
     if (typeof messageId !== 'string' || typeof raw !== 'string') {
       return { ok: false, error: 'Message invalide' };
     }
@@ -319,7 +347,22 @@ export class ChatGateway
     );
     if (accessError) return { ok: false, error: accessError };
 
-    const result = this.store(client).editMessage(messageId, user, content);
+    // Les mentions déjà posées restent valables tant que leur « @Nom » reste dans le texte.
+    const previous = this.store(client).find(messageId)?.mentions ?? [];
+    const mentioned = parseMentions(
+      withPreviousMentions(previous, mentionIds),
+      content,
+      client.data.conversation.members,
+      user.id,
+    );
+    if (!mentioned.ok) return mentioned;
+
+    const result = this.store(client).editMessage(
+      messageId,
+      user,
+      content,
+      mentioned.mentions,
+    );
     if (!result.ok) return result;
     if (result.changed) {
       this.server

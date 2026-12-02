@@ -55,6 +55,7 @@ function setup({ friends = ['bob', 'carol'] } = {}) {
               title: ref.userId,
               photoUrl: null,
               memberIds: [userId, ref.userId],
+              members: [],
               rightsByUser: {
                 [userId]: DIRECT_RIGHTS,
                 [ref.userId]: DIRECT_RIGHTS,

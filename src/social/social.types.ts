@@ -351,6 +351,8 @@ export interface MessageNotice {
   messageId: string;
   /** Date ISO 8601 à laquelle le message disparaît. */
   expiresAt: string;
+  /** Il vous mentionne (« @Nom ») : la conversation l'annonce d'un « @ ». */
+  mentioned?: true;
 }
 
 /** Un message annoncé a été retiré (par son auteur) ou supprimé (modération) : il n'est plus à lire. */

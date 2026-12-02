@@ -11,6 +11,7 @@ const group: Conversation = {
   title: 'Projet',
   photoUrl: null,
   memberIds: ['alice', 'bob'],
+  members: [],
   rightsByUser: {},
   rolesByUser: { alice: 'owner', bob: 'member' },
   groupId: 'g1',

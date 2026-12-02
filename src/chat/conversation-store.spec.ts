@@ -42,7 +42,7 @@ describe('ConversationStore (messages éphémères)', () => {
     it('corrige le texte et le marque comme modifié', () => {
       const store = new ConversationStore();
       send(store, 'm1');
-      const result = store.editMessage('m1', alice, 'Bonsoir');
+      const result = store.editMessage('m1', alice, 'Bonsoir', []);
       expect(result).toMatchObject({ ok: true, changed: true });
       expect(store.getHistory()[0].content).toBe('Bonsoir');
       expect(store.getHistory()[0].editedAt).toBeDefined();
@@ -51,13 +51,15 @@ describe('ConversationStore (messages éphémères)', () => {
     it("refuse dès qu'un autre l'a lu, ou si ce n'est pas l'auteur", () => {
       const store = new ConversationStore();
       const message = send(store, 'm1');
-      expect(store.editMessage('m1', bob, 'X')).toMatchObject({ ok: false });
+      expect(store.editMessage('m1', bob, 'X', [])).toMatchObject({
+        ok: false,
+      });
 
       // Reçu seulement : encore modifiable ; lu : verrouillé.
       store.updateReceipt(bob, { deliveredSeq: message.seq });
-      expect(store.editMessage('m1', alice, 'Salut').ok).toBe(true);
+      expect(store.editMessage('m1', alice, 'Salut', []).ok).toBe(true);
       store.updateReceipt(bob, { readSeq: message.seq });
-      expect(store.editMessage('m1', alice, 'Coucou').ok).toBe(false);
+      expect(store.editMessage('m1', alice, 'Coucou', []).ok).toBe(false);
       expect(store.unsendMessage('m1', alice).ok).toBe(false);
     });
 
@@ -72,7 +74,9 @@ describe('ConversationStore (messages éphémères)', () => {
     it('retire une pièce jointe, puis le message une fois vide', () => {
       const store = new ConversationStore();
       sendWithPhoto(store);
-      expect(store.editMessage('m1', alice, '')).toMatchObject({ ok: true });
+      expect(store.editMessage('m1', alice, '', [])).toMatchObject({
+        ok: true,
+      });
 
       const result = store.removeAttachment('m1', 'a1', alice);
       expect(result).toMatchObject({
@@ -86,7 +90,7 @@ describe('ConversationStore (messages éphémères)', () => {
     it("refuse de vider le texte d'un message sans pièce jointe", () => {
       const store = new ConversationStore();
       send(store, 'm1');
-      expect(store.editMessage('m1', alice, '').ok).toBe(false);
+      expect(store.editMessage('m1', alice, '', []).ok).toBe(false);
     });
   });
 

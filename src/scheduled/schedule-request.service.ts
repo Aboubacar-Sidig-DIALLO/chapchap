@@ -3,6 +3,7 @@ import { AttachmentsService } from '../attachments/attachments.service';
 import { MESSAGE_TTL_MS } from '../chat/chat.constants';
 import { ChatService } from '../chat/chat.service';
 import type { SocketData } from '../chat/chat.types';
+import { parseMentions } from '../chat/mentions';
 import { parseMessageDraft } from '../chat/message-draft';
 import { parseReplyTo } from '../chat/replies';
 import { ConversationAccessService } from '../social/conversation-access.service';
@@ -57,6 +58,13 @@ export class ScheduleRequestService {
     if (!draft.ok) return draft;
     const reply = parseReplyTo(input.replyTo, (id) => store.find(id));
     if (!reply.ok) return reply;
+    const mentioned = parseMentions(
+      input.mentions,
+      draft.content,
+      conversation.members,
+      user.id,
+    );
+    if (!mentioned.ok) return mentioned;
 
     const rights = await this.conversationAccess.rights(user.id, conversation);
     if (!rights) {
@@ -81,6 +89,7 @@ export class ScheduleRequestService {
       viewOnce: draft.viewOnce,
       important: draft.important,
       ...(reply.replyTo && { replyTo: reply.replyTo }),
+      mentionIds: mentioned.mentions.map(({ id }) => id),
       scheduledAt: input.scheduledAt,
       createdAt: Date.now(),
     });

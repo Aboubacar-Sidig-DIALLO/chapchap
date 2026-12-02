@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '../attachments/attachments.constants';
+import { MAX_MENTIONS_PER_MESSAGE } from '../chat/mentions';
 import { MAX_MESSAGE_LENGTH } from '../chat/message-draft';
 import {
   MAX_SCHEDULE_DELAY_MS,
@@ -33,6 +34,7 @@ export const scheduleMessageSchema = z
       .object({ messageId: z.string(), atMs: z.number().optional() })
       .strict()
       .optional(),
+    mentions: z.array(z.string()).max(MAX_MENTIONS_PER_MESSAGE).default([]),
     scheduledAt: z.iso.datetime({ offset: true }).transform(Date.parse),
   })
   .strict();

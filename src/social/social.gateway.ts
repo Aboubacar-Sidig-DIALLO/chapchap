@@ -263,6 +263,7 @@ export class SocialGateway
         notice.from,
         preview,
         new Date().toISOString(),
+        notice.mentioned,
       ),
       { ttl: MESSAGE_PUSH_TTL_S, urgency: 'high' },
     );

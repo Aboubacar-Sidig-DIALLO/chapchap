@@ -3,6 +3,7 @@ import { AttachmentsService } from '../attachments/attachments.service';
 import { ChatService } from '../chat/chat.service';
 import type { ChatMessage } from '../chat/chat.types';
 import { recipientsOf } from '../chat/message-audience';
+import { parseMentions } from '../chat/mentions';
 import { parseReplyTo } from '../chat/replies';
 import {
   type Conversation,
@@ -65,6 +66,14 @@ export class ScheduledDeliveryService {
     // Le message cité a pu disparaître pendant l'attente : on envoie sans la citation.
     const reply = parseReplyTo(entry.replyTo, (id) => store.find(id));
     const replyTo = reply.ok ? reply.replyTo : undefined;
+    // Un membre mentionné a pu partir entre-temps : il n'est plus mentionné.
+    const mentioned = parseMentions(
+      entry.mentionIds,
+      content,
+      conversation.members,
+      author.id,
+    );
+    const mentions = mentioned.ok ? mentioned.mentions : [];
 
     const { message, isNew } = store.addMessage(
       {
@@ -75,6 +84,7 @@ export class ScheduledDeliveryService {
         createdAt: new Date().toISOString(),
         ...(replyTo && { replyTo }),
         ...(important && { important: true as const }),
+        ...(mentions.length > 0 && { mentions }),
       },
       { recipientIds: recipientsOf(conversation, author.id), viewOnce },
     );

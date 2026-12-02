@@ -34,6 +34,7 @@ describe('scheduleMessageSchema', () => {
       attachmentIds: [],
       viewOnce: false,
       important: false,
+      mentions: [],
       scheduledAt: now,
     });
   });

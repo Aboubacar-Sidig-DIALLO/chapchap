@@ -16,6 +16,7 @@ function entry(
     attachments: [],
     viewOnce: false,
     important: false,
+    mentionIds: [],
     scheduledAt: now + 60_000,
     createdAt: now,
     ...overrides,

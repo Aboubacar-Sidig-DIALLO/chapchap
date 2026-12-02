@@ -13,6 +13,7 @@ import type {
   ConversationRights,
   GroupRole,
   PresenceChange,
+  PublicUser,
 } from '../social/social.types';
 import type {
   ScheduledFailure,
@@ -85,6 +86,11 @@ export interface ChatMessage {
    * pas pour autant les heures calmes de ses destinataires.
    */
   important?: true;
+  /**
+   * Membres du groupe interpellés par « @Nom » dans le texte (vérifiés par le
+   * serveur : membres, hors auteur, nom présent dans le texte). Absent : personne.
+   */
+  mentions?: ChatUser[];
 }
 
 /**
@@ -191,6 +197,8 @@ export interface SendMessagePayload {
   important?: boolean;
   /** Le message auquel on répond (vérifié par le serveur). */
   replyTo?: unknown;
+  /** Ids des membres mentionnés (« @Nom ») ; vérifiés par le serveur. */
+  mentions?: unknown;
 }
 
 export type SendMessageAck =
@@ -244,6 +252,8 @@ export interface ConversationInfo {
   expiresAt: string | null;
   /** Appel de groupe prévu : son heure, qui l'a prévu, son sujet et ses détails ; `null` sinon. */
   scheduledCall: ScheduledCallInfo | null;
+  /** Les membres du groupe, qu'on peut mentionner (« @Nom ») ; vide entre amis. */
+  members: PublicUser[];
 }
 
 /** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */
@@ -309,6 +319,8 @@ export interface UnreadMessage {
   id: string;
   /** Date ISO 8601 à laquelle le message disparaît. */
   expiresAt: string;
+  /** Il vous mentionne : la conversation l'annonce d'un « @ ». */
+  mentioned?: true;
 }
 
 /** Les messages pas encore vus d'une conversation, vue par leur destinataire. */

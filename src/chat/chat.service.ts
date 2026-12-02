@@ -9,6 +9,7 @@ import {
 } from '../social/conversation-access.service';
 import { CLEANUP_INTERVAL_MS } from './chat.constants';
 import type { ChatUser, UnreadConversation } from './chat.types';
+import { isMentioned } from './mentions';
 import { ConversationStore } from './conversation-store';
 
 const GROUP_KEY_PREFIX = 'group:';
@@ -82,7 +83,11 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       if (messages.length === 0 || !conversation) continue;
       unread.push({
         conversation,
-        messages: messages.map(({ id, expiresAt }) => ({ id, expiresAt })),
+        messages: messages.map((message) => ({
+          id: message.id,
+          expiresAt: message.expiresAt,
+          ...(isMentioned(message, userId) && { mentioned: true as const }),
+        })),
       });
     }
     return unread;

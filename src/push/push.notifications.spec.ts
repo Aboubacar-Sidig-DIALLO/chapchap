@@ -74,6 +74,20 @@ describe('notifications', () => {
     });
   });
 
+  it('annonce une mention à part, sans dévoiler le texte', () => {
+    expect(
+      messageNotification(group, ana, { type: 'text' }, at, true),
+    ).toMatchObject({
+      tag: 'mention:group:g1',
+      title: 'Famille',
+      body: 'Ana vous a mentionné',
+    });
+    expect(
+      messageNotification(group, ana, { type: 'photo', count: 2 }, at, true)
+        .body,
+    ).toBe('Ana vous a mentionné · 📷 2 photos');
+  });
+
   it('fait rejoindre l’appel au toucher', () => {
     expect(
       callNotification(direct, { by: ana, reason: 'started' }, at),

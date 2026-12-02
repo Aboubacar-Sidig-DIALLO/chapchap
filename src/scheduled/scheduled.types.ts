@@ -20,6 +20,11 @@ export interface ScheduledMessage {
   /** Vocal marqué important. */
   important: boolean;
   replyTo?: ReplyRef;
+  /**
+   * Membres mentionnés à la programmation : revérifiés au départ (un membre
+   * a pu quitter le groupe entre-temps).
+   */
+  mentionIds: string[];
   /** Instants en millisecondes. */
   scheduledAt: number;
   createdAt: number;

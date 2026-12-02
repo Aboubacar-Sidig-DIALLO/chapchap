@@ -4,6 +4,7 @@ import type { SocialGateway } from '../social/social.gateway';
 import type { ConversationTarget } from '../social/social.types';
 import { toPublicUser } from '../social/social.utils';
 import type { ChatMessage } from './chat.types';
+import { isMentioned } from './mentions';
 
 /**
  * La conversation telle que la voient ses membres autres que `authorId` (sur
@@ -33,7 +34,8 @@ export function recipientsOf(conversation: Conversation, authorId: string) {
 
 /**
  * Signale un nouveau message aux autres membres d'une conversation privée ou
- * de groupe, sur leur accueil et par notification (sans son contenu).
+ * de groupe, sur leur accueil et par notification (sans son contenu). Ceux
+ * qu'il mentionne l'apprennent : « Aboubacar vous a mentionné ».
  */
 export function notifyNewMessage(
   socialGateway: SocialGateway,
@@ -43,14 +45,24 @@ export function notifyNewMessage(
   const target = targetForOthers(conversation, message.author.id);
   if (!target) return;
 
+  const recipientIds = recipientsOf(conversation, message.author.id);
+  const notice = {
+    conversation: target,
+    from: toPublicUser(message.author),
+    messageId: message.id,
+    expiresAt: message.expiresAt,
+  };
+  const preview = messagePreview(message);
+  const mentionedIds = recipientIds.filter((id) => isMentioned(message, id));
+
   socialGateway.notifyMessage(
-    recipientsOf(conversation, message.author.id),
-    {
-      conversation: target,
-      from: toPublicUser(message.author),
-      messageId: message.id,
-      expiresAt: message.expiresAt,
-    },
-    messagePreview(message),
+    recipientIds.filter((id) => !mentionedIds.includes(id)),
+    notice,
+    preview,
+  );
+  socialGateway.notifyMessage(
+    mentionedIds,
+    { ...notice, mentioned: true },
+    preview,
   );
 }

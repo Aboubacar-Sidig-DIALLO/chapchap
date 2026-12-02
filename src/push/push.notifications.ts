@@ -90,22 +90,41 @@ function conversationOf(target: ConversationTarget) {
       };
 }
 
+/**
+ * Un nouveau message. `mentioned` : il vous mentionne, et la notification le
+ * dit plutôt que son genre (« Aboubacar vous a mentionné »), sans rien
+ * dévoiler de plus du texte.
+ */
 export function messageNotification(
   target: ConversationTarget,
   from: PublicUser,
   preview: MessagePreview,
   createdAt: string,
+  mentioned = false,
 ): PushNotification {
   const { key, url } = conversationOf(target);
-  const body = describe(preview);
+  const body = mentioned
+    ? mentionDescription(from, preview)
+    : target.type === 'group'
+      ? `${from.name} : ${describe(preview)}`
+      : describe(preview);
   return {
-    tag: `message:${key}`,
+    // À part : une mention n'est pas noyée par les messages qui la suivent.
+    tag: mentioned ? `mention:${key}` : `message:${key}`,
     kind: 'message',
     title: target.type === 'group' ? target.groupName : from.name,
-    body: target.type === 'group' ? `${from.name} : ${body}` : body,
+    body,
     url,
     createdAt,
   };
+}
+
+/** « Aboubacar vous a mentionné », complété de ce que le texte accompagne (vocal, photos…). */
+function mentionDescription(from: PublicUser, preview: MessagePreview) {
+  const mention = `${from.name} vous a mentionné`;
+  return preview.type === 'text' && !preview.important
+    ? mention
+    : `${mention} · ${describe(preview)}`;
 }
 
 /**
