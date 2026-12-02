@@ -4,6 +4,7 @@ import {
   KNOWN_DEVICE_MAX_AGE_SECONDS,
 } from './known-devices.constants';
 import { newDeviceToken } from './device-token';
+import { knownDeviceStore } from './known-device-store';
 
 /** Mêmes réglages que le cookie de session (httpOnly, `secure` en production, préfixe). */
 function deviceCookie(ctx: GenericEndpointContext) {
@@ -24,7 +25,11 @@ export async function readDeviceToken(
   return token || null;
 }
 
-/** Remet au navigateur son jeton (le même s'il en a un), pour 6 mois de plus. */
+/**
+ * Remet au navigateur son jeton (le même s'il en a un, partagé entre les
+ * comptes qui lui font confiance), pour la durée maximale d'une confiance.
+ * La base reste seule juge : le cookie ne prouve rien sans sa ligne.
+ */
 export async function writeDeviceToken(
   ctx: GenericEndpointContext,
 ): Promise<string> {
@@ -38,4 +43,12 @@ export async function writeDeviceToken(
 export function clearDeviceToken(ctx: GenericEndpointContext) {
   const { name, attributes } = deviceCookie(ctx);
   ctx.setCookie(name, '', { ...attributes, maxAge: 0 });
+}
+
+/** Efface le jeton s'il ne sert plus à aucun compte (sinon, l'autre compte le garde). */
+export async function clearDeviceTokenIfUnused(
+  ctx: GenericEndpointContext,
+  token: string,
+) {
+  if (!(await knownDeviceStore.isTokenInUse(token))) clearDeviceToken(ctx);
 }

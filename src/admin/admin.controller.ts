@@ -1,7 +1,19 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Query,
+} from '@nestjs/common';
 import { Roles } from '@thallesp/nestjs-better-auth';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
-import { type ListUsersQuery, listUsersQuerySchema } from './admin.schemas';
+import type { KnownDeviceView } from '../auth/known-devices/known-device-view';
+import {
+  idParamSchema,
+  type ListUsersQuery,
+  listUsersQuerySchema,
+} from './admin.schemas';
 import { AdminService } from './admin.service';
 import type { AdminStats, AdminUserPage } from './admin.types';
 
@@ -11,6 +23,7 @@ import type { AdminStats, AdminUserPage } from './admin.types';
  * Les actions sur les comptes (création, modification, rôle, suspension,
  * sessions, connexion « en tant que », suppression) passent par le plugin
  * Admin de Better Auth (`/api/auth/admin/*`), qui vérifie lui aussi le rôle.
+ * Seuls les appareils de confiance, que ce plugin ignore, se gèrent ici.
  */
 @Controller('admin')
 @Roles(['admin'])
@@ -33,5 +46,35 @@ export class AdminController {
     @Query(new ZodValidationPipe(listUsersQuerySchema)) query: ListUsersQuery,
   ): Promise<AdminUserPage> {
     return this.adminService.listUsers(query);
+  }
+
+  /** `GET /admin/users/:userId/trusted-devices` : ses appareils de confiance. */
+  @Get('users/:userId/trusted-devices')
+  listTrustedDevices(
+    @Param('userId', new ZodValidationPipe(idParamSchema)) userId: string,
+  ): Promise<KnownDeviceView[]> {
+    return this.adminService.listTrustedDevices(userId);
+  }
+
+  /** `DELETE /admin/users/:userId/trusted-devices/:deviceId` : en oublier un. */
+  @Delete('users/:userId/trusted-devices/:deviceId')
+  @HttpCode(204)
+  forgetTrustedDevice(
+    @Param('userId', new ZodValidationPipe(idParamSchema)) userId: string,
+    @Param('deviceId', new ZodValidationPipe(idParamSchema)) deviceId: string,
+  ): Promise<void> {
+    return this.adminService.forgetTrustedDevice(userId, deviceId);
+  }
+
+  /**
+   * `DELETE /admin/users/:userId/trusted-devices` : les oublier tous (compte
+   * compromis) ; le mot de passe sera de nouveau demandé partout.
+   */
+  @Delete('users/:userId/trusted-devices')
+  @HttpCode(204)
+  forgetAllTrustedDevices(
+    @Param('userId', new ZodValidationPipe(idParamSchema)) userId: string,
+  ): Promise<void> {
+    return this.adminService.forgetAllTrustedDevices(userId);
   }
 }

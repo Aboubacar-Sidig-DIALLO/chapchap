@@ -25,13 +25,30 @@ export const AUTH_ERROR = {
   INVALID_EMAIL: 'INVALID_EMAIL',
   ACCOUNT_EXISTS: 'ACCOUNT_EXISTS',
   /**
-   * Connexion par email seul : cet appareil n'a jamais servi à se connecter à
-   * ce compte avec son mot de passe. Même réponse que l'adresse existe ou non.
+   * Connexion par email seul : cet appareil n'est pas (ou plus) de confiance
+   * pour ce compte. Même réponse que l'adresse existe ou non.
    */
   DEVICE_NOT_RECOGNIZED: 'DEVICE_NOT_RECOGNIZED',
   EMAIL_UNCHANGED: 'EMAIL_UNCHANGED',
-  /** Compte sans mot de passe : l'adresse tapée pour confirmer n'est pas la sienne. */
-  EMAIL_MISMATCH: 'EMAIL_MISMATCH',
+  /**
+   * Même code que Better Auth : l'adresse n'est pas encore vérifiée. Un code
+   * vient d'y être envoyé ; le saisir ouvre la session (`sign-in-code/`).
+   */
+  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
+  /** Mot de passe juste depuis un appareil inconnu : un code vient d'être envoyé par email. */
+  SIGN_IN_CODE_REQUIRED: 'SIGN_IN_CODE_REQUIRED',
+  /** Ce n'est pas le bon code (il reste des essais). */
+  SIGN_IN_CODE_INVALID: 'SIGN_IN_CODE_INVALID',
+  /** Demande expirée, inconnue ou d'un autre navigateur : il faut se reconnecter. */
+  SIGN_IN_CODE_EXPIRED: 'SIGN_IN_CODE_EXPIRED',
+  /** Trop d'essais : la demande est annulée, il faut se reconnecter. */
+  SIGN_IN_CODE_TOO_MANY_ATTEMPTS: 'SIGN_IN_CODE_TOO_MANY_ATTEMPTS',
+  /** Un code vient de partir : patienter avant d'en redemander un. */
+  SIGN_IN_CODE_RESEND_TOO_SOON: 'SIGN_IN_CODE_RESEND_TOO_SOON',
+  /** Action sensible sur un compte sans mot de passe : il faut d'abord en créer un. */
+  PASSWORD_SETUP_REQUIRED: 'PASSWORD_SETUP_REQUIRED',
+  /** Appareils de confiance : une session « en tant que » n'y touche pas. */
+  KNOWN_DEVICES_NOT_ALLOWED: 'KNOWN_DEVICES_NOT_ALLOWED',
   /** Administration : un administrateur ne change pas son propre rôle. */
   CANNOT_CHANGE_OWN_ROLE: 'CANNOT_CHANGE_OWN_ROLE',
   /** Connexion par email seul d'un administrateur : son mot de passe est requis. */

@@ -33,6 +33,12 @@ Le serveur écoute sur `http://localhost:3001`.
 | `CLIENT_ORIGIN` | `http://localhost:3000` | Origine du front autorisée (CORS)      |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | — | Clés des notifications push (`npx web-push generate-vapid-keys`). Sans elles, pas de notifications. À garder : en changer désabonne tous les navigateurs. |
 | `VAPID_SUBJECT` | `mailto:notifications@localhost` | Contact de l'expéditeur des notifications (`mailto:` ou `https:`), exigé par Apple en production. |
+| `MAIL_TRANSPORT` | `console` (hors production) | Envoi des emails (codes de vérification, alertes de connexion) : `mailtrap` (API), `smtp` (tout serveur SMTP) ou `console` (écrits dans les journaux). Obligatoire en production. |
+| `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | — / `Chat` | Expéditeur, d'un domaine vérifié chez le fournisseur. |
+| `MAILTRAP_TOKEN` / `MAILTRAP_SANDBOX_ID` | — | Jeton d'API Mailtrap ; avec une boîte de test (Email Sandbox), les emails y sont capturés sans être remis. |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | — / `587` / `false` | Serveur SMTP ; STARTTLS est exigé sauf `SMTP_SECURE=true` (port 465). |
+
+Changer de fournisseur ne demande que de changer ces variables : le reste de l'application n'utilise que `mailer` (`src/mail/`).
 
 Les données (messages, accusés, direct) sont gardées en mémoire et perdues au redémarrage ; les pièces jointes sont écrites dans `uploads/`.
 
@@ -47,6 +53,7 @@ src/
   quiet-mode/   heures calmes / ne pas déranger
   invites/      invitations éphémères par lien ou QR code (ami, groupe)
   attachments/  envoi et service des pièces jointes
+  mail/         envoi d'emails : transports interchangeables (Mailtrap, SMTP, console) et gabarits
 ```
 
 ## Scripts

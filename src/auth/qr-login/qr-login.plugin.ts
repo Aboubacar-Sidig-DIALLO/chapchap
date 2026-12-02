@@ -94,10 +94,13 @@ export const qrLogin = () => {
           const result = store.poll(ctx.body.secret);
           if (result.status !== 'approved') return ctx.json(result);
 
-          // Le compte a pu changer entre-temps (supprimé, devenu administrateur).
+          // Le compte a pu changer entre-temps (supprimé, devenu administrateur,
+          // adresse changée et pas encore vérifiée).
           const { internalAdapter } = ctx.context;
           const user = await internalAdapter.findUserById(result.userId);
-          if (!user || isAdmin(user)) return ctx.json({ status: 'denied' });
+          if (!user || isAdmin(user) || !user.emailVerified) {
+            return ctx.json({ status: 'denied' });
+          }
 
           // Un compte suspendu est refusé ici par le plugin Admin.
           const session = await internalAdapter.createSession(user.id);

@@ -13,8 +13,13 @@ import { deleteSessionCookie, setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 import { accountEvents } from './account-events';
 import { AUTH_ERROR, AUTH_RATE_LIMIT_PER_MINUTE } from './auth.constants';
+import { requestOrigin } from './devices/session-hooks';
 import { readDeviceToken } from './known-devices/known-device-cookie';
 import { knownDeviceStore } from './known-devices/known-device-store';
+import {
+  alertUnusualSignIn,
+  isUnusualSignIn,
+} from './known-devices/sign-in-alert';
 import { findPasswordHash } from './passwords.plugin';
 import { isAdmin } from './roles';
 
@@ -31,7 +36,7 @@ const RATE_LIMITED_PATHS = new Set([
 
 const DEVICE_NOT_RECOGNIZED = new APIError('FORBIDDEN', {
   code: AUTH_ERROR.DEVICE_NOT_RECOGNIZED,
-  message: 'Première connexion de cette adresse sur cet appareil',
+  message: "Cet appareil n'est pas de confiance pour cette adresse",
 });
 
 /** Adresse sans espaces superflus, en minuscules, et de forme valide. */
@@ -46,28 +51,22 @@ function parseEmail(value: string): string {
   return email;
 }
 
-/** Ce qui confirme une action sensible : le mot de passe, ou l'adresse pour un compte qui n'en a pas. */
-const confirmationSchema = z.object({
-  password: z.string().optional(),
-  email: z.string().optional(),
-});
-
 /**
  * Le titulaire confirme une action sensible avec son mot de passe : une
  * session laissée ouverte ne suffit pas. Un compte créé avant les mots de
- * passe confirme avec son adresse.
+ * passe doit d'abord en créer un : son adresse, visible dans le profil, ne
+ * prouverait rien.
  */
 async function assertConfirmed(
   ctx: GenericEndpointContext,
   user: User,
-  { password, email }: z.infer<typeof confirmationSchema>,
+  password: string | undefined,
 ) {
   const hash = await findPasswordHash(ctx, user.id);
   if (!hash) {
-    if (email !== undefined && parseEmail(email) === user.email) return;
-    throw new APIError('BAD_REQUEST', {
-      code: AUTH_ERROR.EMAIL_MISMATCH,
-      message: "Ce n'est pas l'adresse de votre compte",
+    throw new APIError('FORBIDDEN', {
+      code: AUTH_ERROR.PASSWORD_SETUP_REQUIRED,
+      message: "Créez d'abord un mot de passe pour votre compte",
     });
   }
   const isValid =
@@ -93,16 +92,18 @@ async function signOutEverywhere(ctx: GenericEndpointContext, userId: string) {
 
 /**
  * Plugin Better Auth : connexion par simple adresse email, depuis un appareil
- * de confiance du compte, c'est-à-dire un appareil où l'on s'est déjà
- * connecté avec email et mot de passe (`known-devices/`). Ailleurs, le mot de
- * passe est demandé (`/sign-in/email`). Les administrateurs le saisissent
- * toujours.
+ * de confiance du compte seulement, c'est-à-dire un appareil où l'on a saisi
+ * son mot de passe en demandant « Se souvenir de cet appareil »
+ * (`known-devices/`). Ailleurs, le mot de passe est demandé
+ * (`/sign-in/email`). Les administrateurs le saisissent toujours.
  *
  * Aussi : changement d'adresse et suppression du compte, confirmés par le
  * mot de passe.
  *
  * Inscription : route `/sign-up/email` de Better Auth (nom, email, mot de
- * passe), qui ouvre aussitôt une session.
+ * passe) ; on se connecte une fois l'adresse vérifiée par code
+ * (`sign-in-code/`), qui intercepte aussi ici une adresse pas encore
+ * vérifiée (changée depuis la mise en confiance).
  */
 export const emailOnly = () =>
   ({
@@ -113,6 +114,9 @@ export const emailOnly = () =>
        * de ses appareils de confiance seulement. Ailleurs, la réponse est la
        * même que l'adresse existe ou non : essayer des adresses en série
        * n'apprend rien et n'ouvre rien.
+       *
+       * Un autre navigateur ou une autre ville que lors de la mise en
+       * confiance (cookie copié ?) déclenche une alerte par email.
        */
       signInEmailOnly: createAuthEndpoint(
         SIGN_IN_PATH,
@@ -128,12 +132,9 @@ export const emailOnly = () =>
           const token = await readDeviceToken(ctx);
           if (!token) throw DEVICE_NOT_RECOGNIZED;
           const found = await internalAdapter.findUserByEmail(email);
-          if (
-            !found ||
-            !(await knownDeviceStore.isKnownFor(found.user.id, token))
-          ) {
-            throw DEVICE_NOT_RECOGNIZED;
-          }
+          const device =
+            found && (await knownDeviceStore.findActive(found.user.id, token));
+          if (!found || !device) throw DEVICE_NOT_RECOGNIZED;
 
           const { user } = found;
           if (isAdmin(user)) {
@@ -144,6 +145,10 @@ export const emailOnly = () =>
           }
           const session = await internalAdapter.createSession(user.id);
           await setSessionCookie(ctx, { session, user });
+          await knownDeviceStore.touch(user.id, token);
+
+          const origin = requestOrigin(ctx);
+          if (isUnusualSignIn(device, origin)) alertUnusualSignIn(user, origin);
 
           return ctx.json({ user: { id: user.id, name: user.name, email } });
         },
@@ -151,7 +156,8 @@ export const emailOnly = () =>
 
       /**
        * Remplace l'adresse du compte, puis ferme toutes ses sessions : on se
-       * reconnecte avec la nouvelle adresse, sur chaque appareil.
+       * reconnecte avec la nouvelle adresse, sur chaque appareil, après
+       * l'avoir vérifiée par code.
        *
        * La route `/change-email` de Better Auth n'est pas utilisée : pour ne pas
        * révéler les adresses existantes, elle répond « succès » sans rien faire
@@ -178,10 +184,7 @@ export const emailOnly = () =>
               message: "C'est déjà l'adresse de votre compte",
             });
           }
-          await assertConfirmed(ctx, user, {
-            password: ctx.body.password,
-            email: user.email,
-          });
+          await assertConfirmed(ctx, user, ctx.body.password);
           if (await internalAdapter.findUserByEmail(newEmail)) {
             throw new APIError('BAD_REQUEST', {
               code: AUTH_ERROR.ACCOUNT_EXISTS,
@@ -189,7 +192,11 @@ export const emailOnly = () =>
             });
           }
 
-          await internalAdapter.updateUser(user.id, { email: newEmail });
+          // Elle sera vérifiée par code à la prochaine connexion.
+          await internalAdapter.updateUser(user.id, {
+            email: newEmail,
+            emailVerified: false,
+          });
           await signOutEverywhere(ctx, user.id);
 
           return ctx.json({ email: newEmail });
@@ -198,8 +205,7 @@ export const emailOnly = () =>
 
       /**
        * Supprime le compte et tout ce qui s'y rattache (sessions, amis,
-       * groupes), confirmé par le mot de passe (ou l'adresse, pour un compte
-       * qui n'en a pas).
+       * groupes), confirmé par le mot de passe.
        *
        * Remplace `/delete-user` de Better Auth, qui exige en plus une session
        * ouverte depuis moins d'un jour : le mot de passe protège déjà.
@@ -209,11 +215,11 @@ export const emailOnly = () =>
         {
           method: 'POST',
           use: [formCsrfMiddleware, sessionMiddleware],
-          body: confirmationSchema,
+          body: z.object({ password: z.string().optional() }),
         },
         async (ctx) => {
           const { user } = ctx.context.session;
-          await assertConfirmed(ctx, user, ctx.body);
+          await assertConfirmed(ctx, user, ctx.body.password);
 
           // Sessions supprimées en cascade ; connexions fermées et proches
           // prévenus par `databaseHooks.user.delete` (`user-delete-hooks.ts`).

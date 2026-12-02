@@ -1,4 +1,4 @@
-import { betterAuth } from 'better-auth';
+import { betterAuth, type GenericEndpointContext } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { APIError } from 'better-auth/api';
 import { admin } from 'better-auth/plugins/admin';
@@ -19,6 +19,11 @@ import {
 } from './auth.constants';
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
+import {
+  DISABLED_EMAIL_LINK_PATHS,
+  notifyExistingAccountSignUp,
+  signInCode,
+} from './sign-in-code/sign-in-code.plugin';
 import { passkeys } from './passkeys';
 import { passwords, SET_PASSWORD_PATH } from './passwords.plugin';
 import { devices } from './devices/devices.plugin';
@@ -61,11 +66,31 @@ function isPreferencesOnly(body: unknown) {
 }
 
 /**
+ * Un administrateur change l'adresse d'un compte : la nouvelle n'est pas
+ * vérifiée, elle le sera par code à la prochaine connexion. (Le formulaire
+ * renvoie toujours l'adresse : seule une adresse différente compte.)
+ */
+async function isAdminEmailChange(
+  data: { email?: unknown },
+  context: GenericEndpointContext | null | undefined,
+): Promise<boolean> {
+  if (context?.path !== '/admin/update-user') return false;
+  if (typeof data.email !== 'string') return false;
+  const { userId } = (context.body ?? {}) as { userId?: unknown };
+  if (typeof userId !== 'string') return false;
+  const current = await context.context.internalAdapter.findUserById(userId);
+  return current !== null && current.email !== data.email.toLowerCase();
+}
+
+/**
  * Authentification :
- * - inscription : nom (ou pseudo), email et mot de passe → compte créé,
- *   session ouverte aussitôt (`/sign-up/email`) ;
- * - connexion avec email et mot de passe (`/sign-in/email`), sur tout
- *   appareil : il devient alors un appareil de confiance du compte ;
+ * - inscription : nom (ou pseudo), email et mot de passe → compte créé, puis
+ *   code envoyé par email, qui vérifie l'adresse et ouvre la session
+ *   (`./sign-in-code/`) ;
+ * - connexion avec email et mot de passe (`/sign-in/email`) : depuis un
+ *   appareil qui n'est pas de confiance pour ce compte, un code est ensuite
+ *   envoyé par email, et la session ne s'ouvre qu'une fois saisi. L'appareil
+ *   ne devient de confiance que si on le demande (« Se souvenir de cet appareil ») ;
  * - connexion par email seul, depuis un appareil de confiance seulement
  *   (`./email-only.plugin.ts`, `./known-devices/`) ;
  * - clé d'accès ou QR code, en complément.
@@ -81,6 +106,8 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: 'postgresql' }),
   // Seul le front a le droit d'appeler l'API d'authentification (protection CSRF).
   trustedOrigins: [CLIENT_ORIGIN],
+  // Routes de Better Auth inutilisées ici, qui ouvriraient d'autres portes.
+  disabledPaths: DISABLED_EMAIL_LINK_PATHS,
 
   // Actif aussi en développement (par défaut : production seulement). Les
   // routes à mot de passe sont freinées contre les essais en série.
@@ -96,11 +123,13 @@ export const auth = betterAuth({
   // un en-tête fourni par le navigateur.
   advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
 
-  // Le compte créé, la session s'ouvre aussitôt (`autoSignIn`). Mots de
-  // passe hachés par Better Auth (scrypt), jamais gardés ni renvoyés en clair.
+  // Mots de passe hachés par Better Auth (scrypt), jamais gardés ni renvoyés
+  // en clair. Pas de session avant que l'adresse soit vérifiée : l'inscription
+  // répond alors de la même façon que l'adresse ait déjà un compte ou non.
   emailAndPassword: {
     enabled: true,
-    autoSignIn: true,
+    requireEmailVerification: true,
+    onExistingUserSignUp: notifyExistingAccountSignUp,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
     revokeSessionsOnPasswordReset: true,
@@ -117,6 +146,8 @@ export const auth = betterAuth({
     additionalFields: {
       lastActiveAt: { type: 'date', required: false, input: false },
       location: { type: 'string', required: false, input: false },
+      // Appareil de confiance d'où la session a été ouverte (`./known-devices/`).
+      deviceTokenHash: { type: 'string', required: false, input: false },
     },
   },
 
@@ -144,19 +175,29 @@ export const auth = betterAuth({
           }),
       },
       update: {
-        before: (user) =>
-          Promise.resolve(
+        before: async (user, context) => {
+          const data =
             user.name === undefined
-              ? { data: user }
-              : { data: { ...user, name: normalizeName(user.name) } },
-          ),
+              ? user
+              : { ...user, name: normalizeName(user.name) };
+          return {
+            data: (await isAdminEmailChange(data, context))
+              ? { ...data, emailVerified: false }
+              : data,
+          };
+        },
         // Nom ou adresse modifiés : les listes de ses amis se mettent à jour en
         // direct. Une simple préférence ne les concerne pas.
-        after: (user, context) => {
+        after: async (user, context) => {
+          // Adresse changée par un administrateur, donc pas vérifiée : aucune
+          // session ne doit lui survivre (comme pour `/change-email/email-only`).
+          if (context?.path === '/admin/update-user' && !user.emailVerified) {
+            await context.context.internalAdapter.deleteUserSessions(user.id);
+            accountEvents.signedOutEverywhere$.next({ userId: user.id });
+          }
           if (!isPreferencesOnly(context?.body)) {
             accountEvents.updated$.next({ userId: user.id });
           }
-          return Promise.resolve();
         },
       },
       // Par l'utilisateur ou par un administrateur : voir `user-delete-hooks.ts`.
@@ -170,6 +211,10 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    // Code envoyé par email avant toute session sur un appareil inconnu,
+    // et pour vérifier l'adresse (`./sign-in-code/`). Avant `knownDevices` :
+    // une connexion interrompue ne rend aucun appareil de confiance.
+    signInCode(),
     emailOnly(),
     // Mot de passe du compte : statut, premier mot de passe (`passwords.plugin.ts`).
     passwords(),
@@ -192,8 +237,8 @@ export const auth = betterAuth({
     passkeys(),
     // Mes appareils connectés : la liste de ses sessions, et « Déconnecter » (`devices/`).
     devices(),
-    // Appareils de confiance : connectés une fois avec le mot de passe, ils se
-    // reconnectent par email seul (`known-devices/`).
+    // Appareils de confiance, sur demande : connectés une fois avec le mot de
+    // passe, ils se reconnectent par email seul (`known-devices/`).
     knownDevices(),
     admin({
       defaultRole: 'user',

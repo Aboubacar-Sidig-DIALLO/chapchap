@@ -15,3 +15,6 @@ export const listUsersQuerySchema = z.object({
 });
 
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
+
+/** Identifiant de compte ou d'appareil, dans l'URL. */
+export const idParamSchema = z.string().trim().min(1).max(128);

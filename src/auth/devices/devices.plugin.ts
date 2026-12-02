@@ -27,6 +27,8 @@ interface StoredSession {
   lastActiveAt?: Date | null;
   location?: string | null;
   impersonatedBy?: string | null;
+  /** Empreinte du jeton d'appareil de confiance du navigateur (`session-hooks.ts`). */
+  deviceTokenHash?: string | null;
 }
 
 /** Ce que l'utilisateur voit d'un appareil : jamais son jeton, ni son adresse IP. */
@@ -43,6 +45,8 @@ export interface DeviceView {
   isCurrent: boolean;
   /** Une connexion temps réel est ouverte en ce moment. */
   isOnline: boolean;
+  /** Appareil de confiance : l'adresse seule y suffit pour revenir. */
+  isTrusted: boolean;
 }
 
 /**
@@ -60,7 +64,17 @@ async function liveSessionsOf(ctx: GenericEndpointContext, userId: string) {
   );
 }
 
-function toView(session: StoredSession, currentId: string): DeviceView {
+/** Les empreintes des appareils encore de confiance du compte. */
+async function trustedHashesOf(userId: string) {
+  const devices = await knownDeviceStore.listFor(userId);
+  return new Set(devices.map((device) => device.tokenHash));
+}
+
+function toView(
+  session: StoredSession,
+  currentId: string,
+  trustedHashes: Set<string>,
+): DeviceView {
   const { kind, label } = describeDevice(session.userAgent);
   return {
     id: session.id,
@@ -70,6 +84,9 @@ function toView(session: StoredSession, currentId: string): DeviceView {
     lastActiveAt: (session.lastActiveAt ?? session.createdAt).toISOString(),
     isCurrent: session.id === currentId,
     isOnline: sessionActivity.isOnline(session.id),
+    isTrusted: Boolean(
+      session.deviceTokenHash && trustedHashes.has(session.deviceTokenHash),
+    ),
   };
 }
 
@@ -99,7 +116,8 @@ function assertOwnSession(ctx: GenericEndpointContext) {
  * appareil ; l'utilisateur les voit (« iPhone · Paris · il y a 2 min ») et
  * peut en déconnecter un, ou tous les autres d'un coup — par exemple après
  * un téléphone perdu. Un appareil déconnecté ainsi cesse d'être de confiance
- * (`known-devices/`) : l'adresse email ne suffit plus pour y revenir.
+ * (`known-devices/`, par l'empreinte de son jeton, quelle que soit la façon
+ * dont la session a été ouverte) : l'adresse email ne suffit plus pour y revenir.
  *
  * La suppression passe par Better Auth (`deleteSession`) : la session cesse
  * aussitôt de valoir (pas de cache de session), ses connexions temps réel se
@@ -116,9 +134,14 @@ export const devices = () =>
         { method: 'GET', use: [sessionMiddleware] },
         async (ctx) => {
           const { session, user } = ctx.context.session;
-          const sessions = await liveSessionsOf(ctx, user.id);
+          const [sessions, trustedHashes] = await Promise.all([
+            liveSessionsOf(ctx, user.id),
+            trustedHashesOf(user.id),
+          ]);
           return ctx.json(
-            sessions.map((item) => toView(item, session.id)).sort(byRelevance),
+            sessions
+              .map((item) => toView(item, session.id, trustedHashes))
+              .sort(byRelevance),
           );
         },
       ),
@@ -145,7 +168,11 @@ export const devices = () =>
           );
           if (target) {
             await ctx.context.internalAdapter.deleteSession(target.token);
-            await knownDeviceStore.forgetBySessions(user.id, [target.id]);
+            // Le navigateur de cette session cesse aussi d'être de confiance.
+            await knownDeviceStore.forgetByHash(
+              user.id,
+              target.deviceTokenHash,
+            );
           }
           // Déjà partie (expirée, déconnectée ailleurs) : le résultat est le même.
           return ctx.json({ ok: true });

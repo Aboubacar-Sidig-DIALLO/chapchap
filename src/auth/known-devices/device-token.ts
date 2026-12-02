@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
+  KNOWN_DEVICE_IDLE_SECONDS,
   KNOWN_DEVICE_MAX_AGE_SECONDS,
   KNOWN_DEVICE_TOKEN_BYTES,
   KNOWN_DEVICE_TOUCH_INTERVAL_SECONDS,
@@ -15,12 +16,21 @@ export function hashDeviceToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-/** En deçà, l'appareil est resté trop longtemps sans servir : il n'est plus reconnu. */
-export function staleBefore(now = new Date()): Date {
-  return new Date(now.getTime() - KNOWN_DEVICE_MAX_AGE_SECONDS * 1000);
+function secondsBefore(now: Date, seconds: number): Date {
+  return new Date(now.getTime() - seconds * 1000);
 }
 
-/** En deçà, l'échéance de l'appareil peut être repoussée par une simple visite. */
+/** En deçà, l'appareil est resté trop longtemps sans servir : il n'est plus reconnu. */
+export function staleBefore(now = new Date()): Date {
+  return secondsBefore(now, KNOWN_DEVICE_IDLE_SECONDS);
+}
+
+/** En deçà, l'échéance glissante de l'appareil peut être repoussée par une simple visite. */
 export function touchedBefore(now = new Date()): Date {
-  return new Date(now.getTime() - KNOWN_DEVICE_TOUCH_INTERVAL_SECONDS * 1000);
+  return secondsBefore(now, KNOWN_DEVICE_TOUCH_INTERVAL_SECONDS);
+}
+
+/** Échéance absolue d'une confiance accordée maintenant. */
+export function trustExpiresAt(now = new Date()): Date {
+  return new Date(now.getTime() + KNOWN_DEVICE_MAX_AGE_SECONDS * 1000);
 }

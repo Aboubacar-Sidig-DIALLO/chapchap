@@ -74,6 +74,9 @@ model Session {
   lastActiveAt      DateTime?
   /// Ville approximative à la connexion, si un proxy de confiance la fournit (voir `GEO_CITY_HEADER`).
   location          String?
+  /// Empreinte du jeton d'appareil de confiance du navigateur, s'il en a un : déconnecter cette
+  /// session à distance fait aussi oublier l'appareil (voir `src/auth/known-devices/`).
+  deviceTokenHash   String?
   /// Abonnements push de cet appareil : supprimés avec la session (appareil déconnecté = plus de notification).
   pushSubscriptions PushSubscription[]
 
@@ -81,24 +84,30 @@ model Session {
   @@map("session")
 }
 
-/// Appareil de confiance : un navigateur où le compte s'est déjà connecté. Lui seul peut se
-/// reconnecter par simple adresse email (voir `src/auth/known-devices/`).
-/// Le navigateur garde le jeton dans un cookie httpOnly signé ; seule son empreinte est ici.
+/// Appareil de confiance : un navigateur où le titulaire a saisi son mot de passe en demandant
+/// « Se souvenir de cet appareil ». Lui seul peut se reconnecter par simple adresse email
+/// (voir `src/auth/known-devices/`). Le navigateur garde le jeton dans un cookie httpOnly signé ;
+/// seule son empreinte est ici.
 model KnownDevice {
   id         String   @id @default(cuid())
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Empreinte SHA-256 du jeton du navigateur (un même navigateur peut servir à plusieurs comptes).
   tokenHash  String
-  /// Dernière session ouverte depuis cet appareil : la déconnecter à distance l'oublie aussi.
-  sessionId  String?
+  /// Navigateur lors de la mise en confiance : affiché (« Chrome · Windows »), et comparé à chaque
+  /// connexion par email seul (un autre navigateur trahirait un cookie volé).
+  userAgent  String?
+  /// Ville lors de la mise en confiance, si un proxy de confiance la fournit (voir `GEO_CITY_HEADER`).
+  location   String?
+  /// Mise en confiance (mot de passe saisi) : la date affichée à l'utilisateur.
   createdAt  DateTime @default(now())
   /// Sans usage pendant trop longtemps, l'appareil n'est plus reconnu.
   lastUsedAt DateTime @default(now())
+  /// Échéance absolue, que l'usage ne repousse pas : seul le mot de passe la renouvelle.
+  expiresAt  DateTime
 
   @@unique([userId, tokenHash])
   @@index([tokenHash])
-  @@index([sessionId])
   @@map("known_device")
 }
 

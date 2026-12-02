@@ -1,4 +1,6 @@
-import type { BetterAuthOptions } from 'better-auth';
+import type { BetterAuthOptions, GenericEndpointContext } from 'better-auth';
+import { hashDeviceToken } from '../known-devices/device-token';
+import { readDeviceToken } from '../known-devices/known-device-cookie';
 import { sessionActivity } from '../session-activity';
 
 type SessionHooks = NonNullable<
@@ -27,24 +29,47 @@ export function cityFrom(value: string | null | undefined): string | null {
   return city || null;
 }
 
+/** En-têtes de la requête en cours, appel HTTP ou appel interne. */
+function headersOf(ctx: GenericEndpointContext | null | undefined) {
+  return ctx?.headers ?? ctx?.request?.headers;
+}
+
+/**
+ * D'où vient la requête, tel qu'on peut le montrer à son titulaire : le
+ * navigateur (`User-Agent`) et la ville donnée par le proxy de confiance.
+ */
+export function requestOrigin(ctx: GenericEndpointContext | null | undefined) {
+  const headers = headersOf(ctx);
+  return {
+    userAgent: headers?.get('user-agent') ?? null,
+    location: GEO_CITY_HEADER ? cityFrom(headers?.get(GEO_CITY_HEADER)) : null,
+  };
+}
+
+/** L'empreinte du jeton d'appareil de confiance du navigateur, s'il en porte un. */
+async function deviceTokenHashOf(ctx: GenericEndpointContext | null) {
+  if (!ctx) return null;
+  const token = await readDeviceToken(ctx);
+  return token ? hashDeviceToken(token) : null;
+}
+
 /**
  * Une session est un appareil connecté (« iPhone · Paris · il y a 2 min ») :
- * on note où et quand elle commence, et sa suppression — déconnexion,
- * « Déconnecter » depuis un autre appareil, compte suspendu — ferme aussitôt
- * ses connexions temps réel.
+ * on note où et quand elle commence, et de quel appareil de confiance elle
+ * vient — la déconnecter à distance l'oubliera aussi. Sa suppression
+ * (déconnexion, « Déconnecter » depuis un autre appareil, compte suspendu)
+ * ferme aussitôt ses connexions temps réel.
  */
 export const sessionHooks: SessionHooks = {
   create: {
-    before: (session, context) =>
-      Promise.resolve({
-        data: {
-          ...session,
-          lastActiveAt: new Date(),
-          location: GEO_CITY_HEADER
-            ? cityFrom(context?.request?.headers.get(GEO_CITY_HEADER))
-            : null,
-        },
-      }),
+    before: async (session, context) => ({
+      data: {
+        ...session,
+        lastActiveAt: new Date(),
+        location: requestOrigin(context).location,
+        deviceTokenHash: await deviceTokenHashOf(context),
+      },
+    }),
   },
   delete: {
     after: (session) => {

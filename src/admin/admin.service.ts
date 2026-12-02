@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import { knownDeviceStore } from '../auth/known-devices/known-device-store';
+import {
+  type KnownDeviceView,
+  toKnownDeviceView,
+} from '../auth/known-devices/known-device-view';
 import { InjectPrisma } from '../database/database.module';
 import type { Prisma, PrismaClient } from '../generated/prisma/client';
 import { PresenceService } from '../social/presence.service';
@@ -124,5 +129,19 @@ export class AdminService {
       page,
       pageSize: ADMIN_PAGE_SIZE,
     };
+  }
+
+  /** Ses appareils de confiance (aucun n'est « celui-ci » pour l'administrateur). */
+  async listTrustedDevices(userId: string): Promise<KnownDeviceView[]> {
+    const devices = await knownDeviceStore.listFor(userId);
+    return devices.map((device) => toKnownDeviceView(device, null));
+  }
+
+  async forgetTrustedDevice(userId: string, deviceId: string): Promise<void> {
+    await knownDeviceStore.forgetById(userId, deviceId);
+  }
+
+  async forgetAllTrustedDevices(userId: string): Promise<void> {
+    await knownDeviceStore.forgetAllExcept(userId, null);
   }
 }
