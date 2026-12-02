@@ -42,10 +42,12 @@ import {
   leaveGroupSchema,
   type RenameGroupInput,
   renameGroupSchema,
+  type ScheduleCallInput,
+  scheduleCallSchema,
   type UpdateGroupMemberInput,
   updateGroupMemberSchema,
 } from './social.schemas';
-import type { GroupSummary } from './social.types';
+import type { GroupSummary, SocialNotice } from './social.types';
 import { toPublicUser } from './social.utils';
 
 const groupIdPipe = new ZodValidationPipe(idSchema);
@@ -205,6 +207,55 @@ export class GroupsController {
       body.expiresAt,
     );
     this.notifyMembers(group);
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/scheduled-call` : prévoit un appel du groupe
+   * (« Appel à 20:00 »), avec son sujet et ses détails, ou le reprogramme.
+   * Il faut pouvoir lancer un appel.
+   * Les autres membres en sont prévenus ; il sonnera chez tous à l'heure.
+   */
+  @Put(':groupId/scheduled-call')
+  async scheduleCall(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(scheduleCallSchema)) body: ScheduleCallInput,
+  ): Promise<GroupSummary> {
+    const group = await this.groupsService.scheduleCall(
+      session.user.id,
+      groupId,
+      body,
+    );
+    this.announceToOthers(session, group, {
+      type: 'group-call-scheduled',
+      user: toPublicUser(session.user),
+      group: { id: group.id, name: group.name },
+      at: body.at.toISOString(),
+      title: body.title,
+    });
+    return group;
+  }
+
+  /**
+   * `DELETE /groups/:groupId/scheduled-call` : annule l'appel prévu (son
+   * auteur, le propriétaire ou un administrateur). Les autres membres le
+   * savent : personne n'attend un appel qui ne sonnera pas.
+   */
+  @Delete(':groupId/scheduled-call')
+  async cancelScheduledCall(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+  ): Promise<GroupSummary> {
+    const group = await this.groupsService.cancelScheduledCall(
+      session.user.id,
+      groupId,
+    );
+    this.announceToOthers(session, group, {
+      type: 'group-call-cancelled',
+      user: toPublicUser(session.user),
+      group: { id: group.id, name: group.name },
+    });
     return group;
   }
 
@@ -417,6 +468,24 @@ export class GroupsController {
       user: toPublicUser(session.user),
       group: { id: group.id, name: group.name },
     });
+  }
+
+  /**
+   * Annonce `notice` aux autres membres ; les onglets et appareils de son
+   * auteur se mettent à jour sans annonce, comme les conversations ouvertes.
+   */
+  private announceToOthers(
+    session: UserSession,
+    group: GroupSummary,
+    notice: SocialNotice,
+  ) {
+    const me = session.user.id;
+    const others = group.members
+      .map((member) => member.id)
+      .filter((id) => id !== me);
+    this.socialGateway.notifyChange(others, notice);
+    this.socialGateway.notifyChange([me]);
+    this.socialEvents.groupUpdated(group.id);
   }
 
   /** Mise à jour silencieuse pour les membres, et les conversations ouvertes du groupe. */

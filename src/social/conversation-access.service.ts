@@ -49,6 +49,18 @@ export interface Conversation {
   isLocked?: boolean;
   /** Groupe éphémère : sa date de dissolution (ISO 8601). */
   expiresAt?: string;
+  /** Appel de groupe prévu : son heure, qui l'a prévu, son sujet et ses détails. */
+  scheduledCall?: ScheduledCallInfo;
+}
+
+/** Un appel de groupe prévu, tel qu'une conversation ouverte le montre. */
+export interface ScheduledCallInfo {
+  /** Date ISO 8601. */
+  at: string;
+  /** Qui l'a prévu ; `null` s'il a supprimé son compte depuis. */
+  by: { id: string; name: string } | null;
+  title: string | null;
+  description: string | null;
 }
 
 /** Même clé pour les deux amis, quel que soit celui qui ouvre la conversation. */
@@ -195,6 +207,10 @@ export class ConversationAccessService {
         name: true,
         photo: true,
         expiresAt: true,
+        callScheduledAt: true,
+        callScheduledBy: { select: { id: true, name: true } },
+        callTitle: true,
+        callDescription: true,
         ...GROUP_PERMISSIONS_SELECT,
         members: { select: MEMBER_RIGHTS_SELECT },
       },
@@ -218,6 +234,14 @@ export class ConversationAccessService {
       groupId,
       isLocked: group.lockedAt !== null,
       expiresAt: group.expiresAt?.toISOString(),
+      scheduledCall: group.callScheduledAt
+        ? {
+            at: group.callScheduledAt.toISOString(),
+            by: group.callScheduledBy,
+            title: group.callTitle,
+            description: group.callDescription,
+          }
+        : undefined,
     };
   }
 

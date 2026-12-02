@@ -44,6 +44,7 @@ import type {
   MessageNotice,
   MessageRemovedNotice,
   PresenceChange,
+  PublicUser,
   SocialClientEvents,
   SocialNotice,
   SocialServerEvents,
@@ -181,6 +182,16 @@ export class SocialGateway
         this.ring(conversation, [userId], { by: startedBy, reason: 'started' });
       }
     }
+  }
+
+  /** C'est l'heure de l'appel prévu par `by` (et son sujet) : il sonne chez `userIds`. */
+  ringScheduledCall(
+    conversation: Conversation,
+    userIds: string[],
+    by: PublicUser,
+    title: string | null,
+  ) {
+    this.ring(conversation, userIds, { by, reason: 'scheduled', title });
   }
 
   /**

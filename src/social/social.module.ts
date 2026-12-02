@@ -15,6 +15,7 @@ import { GroupsController } from './groups.controller';
 import { GroupsService } from './groups.service';
 import { OngoingCallsService } from './ongoing-calls.service';
 import { PresenceService } from './presence.service';
+import { ScheduledCallsService } from './scheduled-calls.service';
 import { SocialEvents } from './social-events.service';
 import { SocialGateway } from './social.gateway';
 
@@ -38,6 +39,7 @@ import { SocialGateway } from './social.gateway';
     FriendsService,
     GroupsService,
     GroupExpiryService,
+    ScheduledCallsService,
     GroupInvitationsService,
     GroupJoinRequestsService,
     GroupPhotosService,

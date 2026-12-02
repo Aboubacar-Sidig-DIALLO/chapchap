@@ -108,9 +108,25 @@ export function messageNotification(
   };
 }
 
+/**
+ * Ce que dit la notification d'un appel de groupe, selon pourquoi il sonne ;
+ * un appel prévu annonce son sujet, s'il en a un.
+ */
+const GROUP_CALL_BODIES: Record<
+  CallInvite['reason'],
+  (name: string, title: string | null) => string
+> = {
+  started: (name) => `${name} a lancé un direct · touchez pour rejoindre`,
+  invited: (name) => `${name} vous invite au direct · touchez pour rejoindre`,
+  scheduled: (name, title) =>
+    title
+      ? `C'est l'heure de « ${title} » · touchez pour rejoindre`
+      : `C'est l'heure de l'appel prévu par ${name} · touchez pour rejoindre`,
+};
+
 export function callNotification(
   target: ConversationTarget,
-  { by, reason }: Omit<CallInvite, 'conversation'>,
+  { by, reason, title = null }: Omit<CallInvite, 'conversation'>,
   createdAt: string,
 ): PushNotification {
   const { key, url } = conversationOf(target);
@@ -120,10 +136,7 @@ export function callNotification(
     ...(target.type === 'group'
       ? {
           title: target.groupName,
-          body:
-            reason === 'invited'
-              ? `${by.name} vous invite au direct · touchez pour rejoindre`
-              : `${by.name} a lancé un direct · touchez pour rejoindre`,
+          body: GROUP_CALL_BODIES[reason](by.name, title),
         }
       : {
           title: `${by.name} vous appelle`,
@@ -217,5 +230,38 @@ export function socialNotification(
         title: notice.group.name,
         body: 'Le groupe éphémère s’est dissous, comme prévu',
       };
+    case 'group-call-scheduled':
+      return {
+        ...base,
+        tag: `social:group-call:${notice.group.id}`,
+        url: FRONT_ROUTES.group(notice.group.id),
+        title: notice.group.name,
+        body: `${notice.user.name} prévoit ${notice.title ? `« ${notice.title} »` : 'un appel'} ${formatDelay(notice.at, createdAt)} · il sonnera à l'heure`,
+      };
+    case 'group-call-cancelled':
+      return {
+        ...base,
+        // Même étiquette : l'annulation remplace l'annonce de l'appel.
+        tag: `social:group-call:${notice.group.id}`,
+        url: FRONT_ROUTES.group(notice.group.id),
+        title: notice.group.name,
+        body: `${notice.user.name} a annulé l'appel prévu`,
+      };
   }
+}
+
+/**
+ * « dans 45 min », « dans 2 h », « dans 3 jours » : un délai plutôt qu'une
+ * heure, juste quel que soit le fuseau horaire de celui qui le lit.
+ */
+function formatDelay(at: string, from: string): string {
+  const minutes = Math.max(
+    1,
+    Math.round((Date.parse(at) - Date.parse(from)) / 60_000),
+  );
+  if (minutes < 60) return `dans ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `dans ${hours} h`;
+  const days = Math.round(hours / 24);
+  return `dans ${days} jour${days > 1 ? 's' : ''}`;
 }

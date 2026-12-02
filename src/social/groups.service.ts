@@ -10,9 +10,13 @@ import type {
   PrismaClient,
   GroupRole as StoredRole,
 } from '../generated/prisma/client';
-import { groupKey } from './conversation-access.service';
+import {
+  ConversationAccessService,
+  groupKey,
+} from './conversation-access.service';
 import { FriendsService } from './friends.service';
 import { lifetimeError } from './group-lifetime';
+import { scheduledCallError } from './scheduled-call';
 import { GroupPhotosService } from './group-photos.service';
 import {
   ALL_ALLOWED,
@@ -21,6 +25,7 @@ import {
   confirmsGroupName,
   groupPermissions,
   memberPermissions,
+  restrictionError,
   roleOf,
   toStoredGroupPermissions,
   toStoredMemberPermissions,
@@ -31,6 +36,7 @@ import type {
   GroupPermissions,
   GroupSummary,
   GroupVisibility,
+  PublicUser,
 } from './social.types';
 
 export type Db = PrismaClient | Prisma.TransactionClient;
@@ -66,6 +72,7 @@ const GROUP_INCLUDE = {
     select: { createdAt: true, user: { select: PUBLIC_USER_SELECT } },
     orderBy: { createdAt: 'asc' },
   },
+  callScheduledBy: { select: PUBLIC_USER_SELECT },
 } satisfies Prisma.GroupInclude;
 
 type GroupWithMembers = Prisma.GroupGetPayload<{
@@ -96,6 +103,20 @@ export interface LockChange {
 export interface DeletedGroup {
   group: { id: string; name: string };
   memberIds: string[];
+}
+
+/** Un appel prévu dont l'heure est venue : le groupe, qui fait sonner, et son sujet. */
+export interface DueGroupCall {
+  groupId: string;
+  by: PublicUser;
+  title: string | null;
+}
+
+/** Un appel à prévoir : son heure, et de quoi lui donner du contexte. */
+export interface ScheduledCallInput {
+  at: Date;
+  title: string | null;
+  description: string | null;
 }
 
 /** Changement de rôle ou de restrictions d'un membre. */
@@ -139,6 +160,7 @@ export class GroupsService {
     private readonly friendsService: FriendsService,
     private readonly ongoingCalls: OngoingCallsService,
     private readonly groupPhotos: GroupPhotosService,
+    private readonly conversationAccess: ConversationAccessService,
   ) {}
 
   /** Groupes dont l'utilisateur fait partie, du plus récent au plus ancien. */
@@ -333,6 +355,112 @@ export class GroupsService {
     if (expiresAt) assertLifetime(expiresAt);
     await this.require(this.prisma, userId, groupId, 'owner');
     return this.update(userId, groupId, { expiresAt });
+  }
+
+  /**
+   * Prévoit un appel du groupe à `at` (« Appel à 20:00 »), avec son sujet et
+   * ses détails s'il y en a : il sonnera chez tous les membres à l'heure dite.
+   * Il faut pouvoir lancer un appel dans ce groupe (droits relus en base). Un
+   * appel déjà prévu est remplacé.
+   */
+  async scheduleCall(
+    userId: string,
+    groupId: string,
+    { at, title, description }: ScheduledCallInput,
+  ): Promise<GroupSummary> {
+    const timeError = scheduledCallError(at);
+    if (timeError) throw new BadRequestException(timeError);
+
+    const conversation = await this.conversationAccess.group(groupId);
+    const rights =
+      conversation &&
+      (await this.conversationAccess.rights(userId, conversation));
+    if (!rights) throw new NotFoundException(NOT_FOUND);
+    const restricted = restrictionError(rights, ['call']);
+    if (restricted) throw new ForbiddenException(restricted);
+
+    return this.update(userId, groupId, {
+      callScheduledAt: at,
+      callScheduledBy: { connect: { id: userId } },
+      callTitle: title,
+      callDescription: description,
+    });
+  }
+
+  /**
+   * Annule l'appel prévu : son auteur, le propriétaire ou un administrateur.
+   * Renvoie le groupe, sans appel prévu.
+   */
+  async cancelScheduledCall(
+    userId: string,
+    groupId: string,
+  ): Promise<GroupSummary> {
+    const member = await this.prisma.groupMember.findUnique({
+      where: { groupId_userId: { groupId, userId } },
+      select: {
+        userId: true,
+        role: true,
+        group: {
+          select: {
+            ownerId: true,
+            callScheduledAt: true,
+            callScheduledById: true,
+          },
+        },
+      },
+    });
+    if (!member) throw new NotFoundException(NOT_FOUND);
+    const { group } = member;
+    if (!group.callScheduledAt) {
+      throw new BadRequestException('Aucun appel n’est prévu dans ce groupe');
+    }
+    const isManager = roleOf(group.ownerId, member) !== 'member';
+    if (group.callScheduledById !== userId && !isManager) {
+      throw new ForbiddenException(
+        'Seuls son auteur, le propriétaire et les administrateurs peuvent annuler cet appel',
+      );
+    }
+    return this.update(userId, groupId, {
+      callScheduledAt: null,
+      callScheduledBy: { disconnect: true },
+      callTitle: null,
+      callDescription: null,
+    });
+  }
+
+  /**
+   * Les appels prévus arrivés à leur heure : chacun est retiré du groupe (il
+   * ne sonnera qu'une fois, même si deux passages se croisent), et renvoyé
+   * avec ses membres, et qui fait sonner — son auteur, à défaut le propriétaire.
+   */
+  async takeDueCalls(now = new Date()): Promise<DueGroupCall[]> {
+    const due = await this.prisma.group.findMany({
+      where: { callScheduledAt: { lte: now } },
+      select: {
+        id: true,
+        callTitle: true,
+        callScheduledBy: { select: PUBLIC_USER_SELECT },
+        owner: { select: PUBLIC_USER_SELECT },
+      },
+    });
+
+    const taken: DueGroupCall[] = [];
+    for (const group of due) {
+      // Seul le passage qui le retire le fait sonner.
+      const { count } = await this.prisma.group.updateMany({
+        where: { id: group.id, callScheduledAt: { lte: now } },
+        data: {
+          callScheduledAt: null,
+          callScheduledById: null,
+          callTitle: null,
+          callDescription: null,
+        },
+      });
+      const by = group.callScheduledBy ?? group.owner;
+      if (count === 0 || !by) continue;
+      taken.push({ groupId: group.id, by, title: group.callTitle });
+    }
+    return taken;
   }
 
   /**
@@ -739,6 +867,14 @@ export class GroupsService {
       visibility: group.isPublic ? 'public' : 'private',
       lockedAt: group.lockedAt?.toISOString() ?? null,
       expiresAt: group.expiresAt?.toISOString() ?? null,
+      scheduledCall: group.callScheduledAt
+        ? {
+            at: group.callScheduledAt.toISOString(),
+            by: group.callScheduledBy,
+            title: group.callTitle,
+            description: group.callDescription,
+          }
+        : null,
       joinRequests: isManager
         ? group.joinRequests.map((request) => ({
             user: request.user,

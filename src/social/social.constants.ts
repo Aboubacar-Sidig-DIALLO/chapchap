@@ -24,3 +24,8 @@ export const GROUP_LIFETIME_MIN_MS = 15 * 60 * 1000;
 export const GROUP_LIFETIME_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 /** Fréquence du balayage qui dissout les groupes arrivés à échéance. */
 export const GROUP_EXPIRY_SWEEP_MS = 30 * 1000;
+/** Fréquence du passage qui fait sonner les appels prévus : à quelques secondes près de l'heure dite. */
+export const SCHEDULED_CALL_SWEEP_MS = 5 * 1000;
+/** Le sujet d'un appel prévu, et ses détails — à garder synchronisés avec le front. */
+export const CALL_TITLE_MAX_LENGTH = 60;
+export const CALL_DESCRIPTION_MAX_LENGTH = 280;

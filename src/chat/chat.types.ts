@@ -7,6 +7,7 @@ import type { AuthSocketData } from '../auth/socket-auth';
 import type {
   Conversation,
   ConversationRef,
+  ScheduledCallInfo,
 } from '../social/conversation-access.service';
 import type {
   ConversationRights,
@@ -241,6 +242,8 @@ export interface ConversationInfo {
   role: GroupRole;
   /** Groupe éphémère : sa date de dissolution (ISO 8601) ; `null` sinon. */
   expiresAt: string | null;
+  /** Appel de groupe prévu : son heure, qui l'a prévu, son sujet et ses détails ; `null` sinon. */
+  scheduledCall: ScheduledCallInfo | null;
 }
 
 /** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */

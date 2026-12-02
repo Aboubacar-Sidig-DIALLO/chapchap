@@ -148,6 +148,18 @@ export interface GroupSearchResult {
   status: JoinStatus;
 }
 
+/** Un appel de groupe prévu : il sonnera chez tous les membres à `at`. */
+export interface ScheduledGroupCall {
+  /** Date ISO 8601. */
+  at: string;
+  /** Qui l'a prévu ; `null` s'il a supprimé son compte depuis. */
+  by: PublicUser | null;
+  /** Son sujet (« Point de la semaine ») ; `null` s'il n'en a pas. */
+  title: string | null;
+  /** Ses détails, en quelques lignes ; `null` s'il n'en a pas. */
+  description: string | null;
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
@@ -172,6 +184,8 @@ export interface GroupSummary {
    * sa conversation ; `null` s'il dure.
    */
   expiresAt: string | null;
+  /** Appel prévu (« Appel à 20:00 ») : il sonnera chez tous les membres à son heure ; `null` sinon. */
+  scheduledCall: ScheduledGroupCall | null;
   /**
    * Demandes pour rejoindre le groupe, de la plus ancienne à la plus récente :
    * seuls le propriétaire et les administrateurs les voient (vide sinon).
@@ -257,6 +271,21 @@ export type SocialNotice =
       user: PublicUser;
       group: { id: string; name: string };
     }
+  /** `user` prévoit un appel du groupe à `at` (ISO 8601) : il sonnera chez tous à l'heure. */
+  | {
+      type: 'group-call-scheduled';
+      user: PublicUser;
+      group: { id: string; name: string };
+      at: string;
+      /** Le sujet de l'appel, s'il en a un. */
+      title: string | null;
+    }
+  /** `user` a annulé l'appel prévu : il ne sonnera pas. */
+  | {
+      type: 'group-call-cancelled';
+      user: PublicUser;
+      group: { id: string; name: string };
+    }
   /** Ce groupe éphémère est arrivé à sa date de fin : il s'est dissous, comme prévu. */
   | { type: 'group-dissolved'; group: { id: string; name: string } };
 
@@ -295,8 +324,13 @@ export interface CallInvite {
   conversation: ConversationTarget;
   /** Qui fait sonner : celui qui lance l'appel, ou qui vous y invite. */
   by: PublicUser;
-  /** `started` : l'appel commence ; `invited` : on vous fait venir dans le direct en cours. */
-  reason: 'started' | 'invited';
+  /**
+   * `started` : l'appel commence ; `invited` : on vous fait venir dans le direct
+   * en cours ; `scheduled` : c'est l'heure de l'appel prévu par `by`.
+   */
+  reason: 'started' | 'invited' | 'scheduled';
+  /** Appel prévu : son sujet, s'il en a un (« Point de la semaine »). */
+  title?: string | null;
 }
 
 export interface CallChange {

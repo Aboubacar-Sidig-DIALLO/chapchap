@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import {
+  CALL_DESCRIPTION_MAX_LENGTH,
+  CALL_TITLE_MAX_LENGTH,
   GROUP_MAX_MEMBERS,
   GROUP_NAME_MAX_LENGTH,
   SEARCH_MAX_LENGTH,
@@ -128,3 +130,45 @@ export const deleteGroupSchema = z.object({
 });
 
 export type DeleteGroupInput = z.infer<typeof deleteGroupSchema>;
+
+/** Sujet d'un appel prévu : une ligne, espaces superflus retirés ; vide : aucun. */
+const callTitleSchema = z
+  .string({ error: 'Sujet invalide' })
+  .trim()
+  .transform((title) => title.replace(/\s+/g, ' '))
+  .pipe(z.string().max(CALL_TITLE_MAX_LENGTH, 'Sujet trop long'))
+  .transform((title) => title || null);
+
+/**
+ * Détails d'un appel prévu : quelques lignes (jamais plus d'une ligne vide à
+ * la suite), espaces superflus retirés ; vide : aucun.
+ */
+const callDescriptionSchema = z
+  .string({ error: 'Détails invalides' })
+  .transform((text) =>
+    text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
+  )
+  .pipe(z.string().max(CALL_DESCRIPTION_MAX_LENGTH, 'Détails trop longs'))
+  .transform((text) => text || null);
+
+/**
+ * Un appel de groupe prévu : son heure (ISO 8601), et de quoi lui donner du
+ * contexte. Sa plage (une minute à un an) est vérifiée par `GroupsService`,
+ * à l'heure du serveur.
+ */
+export const scheduleCallSchema = z.object({
+  at: z.iso
+    .datetime({ offset: true, error: 'Heure d’appel invalide' })
+    .transform((value) => new Date(value)),
+  title: callTitleSchema.nullish().transform((title) => title ?? null),
+  description: callDescriptionSchema
+    .nullish()
+    .transform((text) => text ?? null),
+});
+
+export type ScheduleCallInput = z.infer<typeof scheduleCallSchema>;

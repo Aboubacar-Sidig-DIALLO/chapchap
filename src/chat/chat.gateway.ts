@@ -86,7 +86,8 @@ function conversationInfo(
   const rights = rightsIn(conversation, userId) ?? DIRECT_RIGHTS;
   const role = conversation.rolesByUser[userId] ?? 'member';
   const expiresAt = conversation.expiresAt ?? null;
-  return { type, title, photoUrl, rights, role, expiresAt };
+  const scheduledCall = conversation.scheduledCall ?? null;
+  return { type, title, photoUrl, rights, role, expiresAt, scheduledCall };
 }
 
 function isUserActivity(value: unknown): value is UserActivity {

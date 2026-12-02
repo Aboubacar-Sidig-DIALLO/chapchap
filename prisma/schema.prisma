@@ -42,7 +42,9 @@ model User {
   friendshipsAsA           Friendship[]       @relation("FriendshipUserA")
   friendshipsAsB           Friendship[]       @relation("FriendshipUserB")
   groupMemberships         GroupMember[]
-  ownedGroups              Group[]
+  ownedGroups              Group[]            @relation("GroupToUser")
+  /// Appels de groupe qu'il a prévus (voir `Group.callScheduledAt`).
+  scheduledGroupCalls      Group[]            @relation("ScheduledGroupCalls")
   groupInvitationsReceived GroupInvitation[]  @relation("GroupInvitationInvitee")
   groupInvitationsSent     GroupInvitation[]  @relation("GroupInvitationInviter")
   groupJoinRequests        GroupJoinRequest[]
@@ -212,7 +214,7 @@ model Group {
   photo        String?
   /// Toujours un membre du groupe ; `null` seulement le temps de désigner un successeur.
   ownerId      String?
-  owner        User?              @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  owner        User?              @relation("GroupToUser", fields: [ownerId], references: [id], onDelete: SetNull)
   createdAt    DateTime           @default(now())
   members      GroupMember[]
   invitations  GroupInvitation[]
@@ -231,6 +233,17 @@ model Group {
   /// comme s'il était supprimé, avec sa conversation. `null` : il dure.
   expiresAt DateTime?
 
+  /// Appel prévu (« Appel à 20:00 ») : chacun en est prévenu, et il sonne chez tous à l'heure dite.
+  /// `null` : aucun. Un seul à la fois ; le reprogrammer remplace le précédent.
+  callScheduledAt   DateTime?
+  /// Qui l'a prévu : c'est lui qui « fait sonner ». `null` s'il a supprimé son compte depuis.
+  callScheduledById String?
+  callScheduledBy   User?     @relation("ScheduledGroupCalls", fields: [callScheduledById], references: [id], onDelete: SetNull)
+  /// Le sujet de l'appel prévu (« Point de la semaine ») et ses détails, pour que le rappel
+  /// dise de quoi il s'agit. Facultatifs ; effacés avec l'appel.
+  callTitle         String?
+  callDescription   String?
+
   /// Ce que les simples membres peuvent faire (propriétaire et administrateurs : toujours tout).
   membersCanWrite     Boolean @default(true)
   membersCanSendVoice Boolean @default(true)
@@ -238,6 +251,8 @@ model Group {
 
   /// Les groupes arrivés à échéance, retrouvés à chaque passage du balayage.
   @@index([expiresAt])
+  /// Les appels prévus arrivés à leur heure, retrouvés à chaque passage.
+  @@index([callScheduledAt])
   @@map("friend_group")
 }
 
