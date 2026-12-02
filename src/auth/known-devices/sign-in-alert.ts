@@ -2,7 +2,9 @@ import { CLIENT_ORIGIN } from '../../config';
 import { mailer } from '../../mail/mailer';
 import { newSignInAlertEmail } from '../../mail/templates/auth-emails';
 import { deviceLabel } from '../device-label';
-import type { DeviceOrigin } from './known-device-store';
+import type { SignInOrigin } from './unusual-sign-in';
+
+export { isUnusualSignIn } from './unusual-sign-in';
 
 /**
  * Ancre de la section « Appareils de confiance » du profil — à garder
@@ -10,35 +12,17 @@ import type { DeviceOrigin } from './known-device-store';
  */
 const MANAGE_DEVICES_URL = `${CLIENT_ORIGIN}/profil#appareils-de-confiance`;
 
-function sameCity(a: string, b: string) {
-  return a.localeCompare(b, 'fr', { sensitivity: 'base' }) === 0;
-}
-
 /**
- * Connexion par email seul inhabituelle : un autre navigateur que celui mis
- * en confiance (même cookie, autre logiciel : il a sans doute été copié), ou
- * une autre ville. Une ville inconnue d'un côté ne prouve rien.
+ * Prévient le titulaire, par email, d'une connexion inhabituelle à son
+ * compte — sous les plafonds d'envoi : une rafale de connexions ne devient
+ * pas une rafale d'emails.
  */
-export function isUnusualSignIn(
-  trusted: DeviceOrigin,
-  current: DeviceOrigin,
-): boolean {
-  if (deviceLabel(trusted.userAgent) !== deviceLabel(current.userAgent)) {
-    return true;
-  }
-  return Boolean(
-    trusted.location &&
-    current.location &&
-    !sameCity(trusted.location, current.location),
-  );
-}
-
-/** Prévient le titulaire, par email, d'une connexion inhabituelle à son compte. */
-export function alertUnusualSignIn(
+export async function alertUnusualSignIn(
   user: { email: string; name: string },
-  current: DeviceOrigin,
+  current: SignInOrigin,
+  ip: string | null,
 ) {
-  mailer.sendInBackground(
+  await mailer.sendWithinQuota(
     newSignInAlertEmail({
       email: user.email,
       name: user.name,
@@ -47,5 +31,6 @@ export function alertUnusualSignIn(
       at: new Date(),
       manageUrl: MANAGE_DEVICES_URL,
     }),
+    { recipient: user.email, ip },
   );
 }

@@ -5,12 +5,8 @@ export const SIGN_IN_CODE_COOKIE = 'sign_in_code';
 export const SIGN_IN_CODE_LENGTH = 6;
 export const SIGN_IN_CODE_TTL_SECONDS = 10 * 60;
 export const SIGN_IN_CODE_MAX_ATTEMPTS = 5;
-
-/**
- * Délai avant de pouvoir redemander un code — à garder synchronisé avec le
- * front (`RESEND_AFTER_SECONDS`, `email-code-step.tsx`).
- */
-export const SIGN_IN_CODE_RESEND_SECONDS = 30;
+// Le délai avant de redemander un code n'est pas fixe : il suit les plafonds
+// d'envoi (`src/mail/mail-quota.policy.ts`), de plus en plus long.
 
 /** Préfixe des demandes de code dans la table `verification` de Better Auth. */
 export const SIGN_IN_CODE_IDENTIFIER_PREFIX = 'sign-in-code:';

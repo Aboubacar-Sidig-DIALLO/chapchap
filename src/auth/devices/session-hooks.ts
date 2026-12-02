@@ -1,4 +1,5 @@
 import type { BetterAuthOptions, GenericEndpointContext } from 'better-auth';
+import { CLIENT_IP_HEADER } from '../client-ip';
 import { hashDeviceToken } from '../known-devices/device-token';
 import { readDeviceToken } from '../known-devices/known-device-cookie';
 import { sessionActivity } from '../session-activity';
@@ -44,6 +45,14 @@ export function requestOrigin(ctx: GenericEndpointContext | null | undefined) {
     userAgent: headers?.get('user-agent') ?? null,
     location: GEO_CITY_HEADER ? cityFrom(headers?.get(GEO_CITY_HEADER)) : null,
   };
+}
+
+/**
+ * L'adresse IP du client, déposée par le serveur lui-même (`client-ip.ts`),
+ * jamais par le navigateur. `null` pour un appel interne.
+ */
+export function requestIp(ctx: GenericEndpointContext | null | undefined) {
+  return headersOf(ctx)?.get(CLIENT_IP_HEADER) ?? null;
 }
 
 /** L'empreinte du jeton d'appareil de confiance du navigateur, s'il en porte un. */

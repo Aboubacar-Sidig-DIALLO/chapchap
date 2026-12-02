@@ -13,7 +13,7 @@ import { deleteSessionCookie, setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
 import { accountEvents } from './account-events';
 import { AUTH_ERROR, AUTH_RATE_LIMIT_PER_MINUTE } from './auth.constants';
-import { requestOrigin } from './devices/session-hooks';
+import { requestIp, requestOrigin } from './devices/session-hooks';
 import { readDeviceToken } from './known-devices/known-device-cookie';
 import { knownDeviceStore } from './known-devices/known-device-store';
 import {
@@ -148,7 +148,9 @@ export const emailOnly = () =>
           await knownDeviceStore.touch(user.id, token);
 
           const origin = requestOrigin(ctx);
-          if (isUnusualSignIn(device, origin)) alertUnusualSignIn(user, origin);
+          if (isUnusualSignIn(device, origin)) {
+            await alertUnusualSignIn(user, origin, requestIp(ctx));
+          }
 
           return ctx.json({ user: { id: user.id, name: user.name, email } });
         },

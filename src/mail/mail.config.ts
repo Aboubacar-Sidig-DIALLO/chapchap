@@ -17,6 +17,12 @@ import { z } from 'zod';
 const sender = {
   MAIL_FROM_EMAIL: z.email(),
   MAIL_FROM_NAME: z.string().trim().min(1).default('Chat'),
+  /**
+   * Plafonds de toute l'application, garde-fou du budget : au-delà, plus
+   * aucun email ne part jusqu'à ce que la fenêtre se libère (`mail-quota.ts`).
+   */
+  MAIL_HOURLY_LIMIT: z.coerce.number().int().positive().default(200),
+  MAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(1000),
 };
 
 const mailEnvSchema = z.discriminatedUnion('MAIL_TRANSPORT', [

@@ -21,7 +21,6 @@ import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
 import {
   DISABLED_EMAIL_LINK_PATHS,
-  notifyExistingAccountSignUp,
   signInCode,
 } from './sign-in-code/sign-in-code.plugin';
 import { passkeys } from './passkeys';
@@ -113,6 +112,9 @@ export const auth = betterAuth({
   // routes à mot de passe sont freinées contre les essais en série.
   rateLimit: {
     enabled: true,
+    // En base (table `rate_limit`) : partagée entre instances du serveur, et
+    // qu'un redémarrage ne remet pas à zéro.
+    storage: 'database',
     customRules: {
       '/sign-in/email': { window: 60, max: AUTH_RATE_LIMIT_PER_MINUTE },
       '/sign-up/email': { window: 60, max: AUTH_RATE_LIMIT_PER_MINUTE },
@@ -129,7 +131,6 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
-    onExistingUserSignUp: notifyExistingAccountSignUp,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
     revokeSessionsOnPasswordReset: true,

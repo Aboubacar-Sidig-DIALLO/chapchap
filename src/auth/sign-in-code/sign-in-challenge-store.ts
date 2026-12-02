@@ -17,13 +17,17 @@ export type SignInCodePurpose = 'new-device' | 'verify-email' | 'sign-up';
 const challengeSchema = z.object({
   /** `null` : demande leurre (inscription d'une adresse déjà prise), qui n'aboutit jamais. */
   userId: z.string().nullable(),
+  /** Adresse où part le code (plafonds d'envoi par destinataire). */
+  email: z.string(),
   codeHash: z.string(),
   attempts: z.number().int().min(0),
   /** « Se souvenir de cet appareil », demandé avec le mot de passe. */
   trust: z.boolean(),
   purpose: z.enum(['new-device', 'verify-email', 'sign-up']),
-  /** Date ISO 8601 du dernier envoi (pour « Renvoyer le code »). */
-  sentAt: z.string(),
+  /** Le code en cours est bien parti (sinon, plafond d'envoi atteint : à redemander plus tard). */
+  isSent: z.boolean(),
+  /** Date ISO 8601 à partir de laquelle un nouveau code peut être demandé. */
+  resendAt: z.string(),
 });
 
 export type SignInChallenge = z.infer<typeof challengeSchema>;

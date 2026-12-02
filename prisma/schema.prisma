@@ -370,3 +370,31 @@ model QuietMode {
 
   @@map("quiet_mode")
 }
+
+// ─── Protection contre les abus ─────────────────────────────────────────────
+
+/// Un email envoyé (code, alerte) : de quoi plafonner les envois par destinataire, par adresse IP
+/// et au total (voir `src/mail/mail-quota.ts`). Ni adresse ni IP en clair, seulement leurs
+/// empreintes ; effacé au bout de 24 h.
+model EmailSend {
+  id            String   @id @default(cuid())
+  recipientHash String
+  ipHash        String?
+  createdAt     DateTime @default(now())
+
+  @@index([recipientHash, createdAt])
+  @@index([ipHash, createdAt])
+  @@index([createdAt])
+  @@map("email_send")
+}
+
+/// Compteurs de la limitation des tentatives de Better Auth (`rateLimit.storage: "database"`) :
+/// partagés entre instances du serveur, et conservés à son redémarrage.
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+
+  @@map("rate_limit")
+}

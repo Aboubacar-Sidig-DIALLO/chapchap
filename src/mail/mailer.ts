@@ -1,5 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { loadMailConfig, type MailConfig } from './mail.config';
+import { createMailQuota, type QuotaSubject } from './mail-quota';
+import { DEFAULT_QUOTA_LIMITS, type QuotaDecision } from './mail-quota.policy';
 import type { MailAddress, MailMessage, MailTransport } from './mail.types';
 import { consoleTransport } from './transports/console.transport';
 import { mailtrapTransport } from './transports/mailtrap.transport';
@@ -36,6 +38,26 @@ const from: MailAddress = {
 };
 logger.log(`Emails envoyés par « ${transport.name} », de ${from.email}`);
 
+const quota = createMailQuota(
+  {
+    ...DEFAULT_QUOTA_LIMITS,
+    globalPerHour: config.MAIL_HOURLY_LIMIT,
+    globalPerDay: config.MAIL_DAILY_LIMIT,
+  },
+  process.env.BETTER_AUTH_SECRET ?? 'mail-quota',
+);
+
+/** Plafond global atteint : à signaler, sans inonder les journaux (une fois par minute). */
+let lastGlobalAlertAt = 0;
+function reportBlocked(decision: Extract<QuotaDecision, { allowed: false }>) {
+  if (decision.reason !== 'global') return;
+  if (Date.now() - lastGlobalAlertAt < 60_000) return;
+  lastGlobalAlertAt = Date.now();
+  logger.error(
+    `Plafond global d'emails atteint (MAIL_HOURLY_LIMIT / MAIL_DAILY_LIMIT) : envois suspendus ${decision.retryIn} s. Attaque probable, ou plafond à relever.`,
+  );
+}
+
 /**
  * Envoi d'emails de l'application. Un échec est journalisé (sans le contenu,
  * qui peut porter un code), jamais propagé : il ne doit ni faire échouer la
@@ -56,5 +78,23 @@ export const mailer = {
   /** Envoie sans faire attendre la réponse HTTP. */
   sendInBackground(message: MailMessage): void {
     void mailer.send(message);
+  },
+
+  /**
+   * Seule porte des emails déclenchés par un visiteur (codes, alertes) :
+   * l'envoi n'a lieu que sous les plafonds (destinataire, adresse IP,
+   * total de l'application), et part sans faire attendre la réponse.
+   *
+   * `message` nul : l'envoi est compté sans rien envoyer (demande leurre,
+   * qui doit se comporter exactement comme une vraie).
+   */
+  async sendWithinQuota(
+    message: MailMessage | null,
+    subject: QuotaSubject,
+  ): Promise<QuotaDecision> {
+    const decision = await quota.reserve(subject);
+    if (!decision.allowed) reportBlocked(decision);
+    else if (message) mailer.sendInBackground(message);
+    return decision;
   },
 };

@@ -35,6 +35,7 @@ Le serveur écoute sur `http://localhost:3001`.
 | `VAPID_SUBJECT` | `mailto:notifications@localhost` | Contact de l'expéditeur des notifications (`mailto:` ou `https:`), exigé par Apple en production. |
 | `MAIL_TRANSPORT` | `console` (hors production) | Envoi des emails (codes de vérification, alertes de connexion) : `mailtrap` (API), `smtp` (tout serveur SMTP) ou `console` (écrits dans les journaux). Obligatoire en production. |
 | `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | — / `Chat` | Expéditeur, d'un domaine vérifié chez le fournisseur. |
+| `MAIL_HOURLY_LIMIT` / `MAIL_DAILY_LIMIT` | `200` / `1000` | Plafonds d'emails de toute l'application : garde-fou du budget contre les abus (voir `src/mail/mail-quota.ts`). S'y ajoutent des plafonds par destinataire et par adresse IP. |
 | `MAILTRAP_TOKEN` / `MAILTRAP_SANDBOX_ID` | — | Jeton d'API Mailtrap ; avec une boîte de test (Email Sandbox), les emails y sont capturés sans être remis. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | — / `587` / `false` | Serveur SMTP ; STARTTLS est exigé sauf `SMTP_SECURE=true` (port 465). |
 
