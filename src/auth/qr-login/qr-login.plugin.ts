@@ -7,7 +7,7 @@ import {
 } from 'better-auth/api';
 import { setSessionCookie } from 'better-auth/cookies';
 import { z } from 'zod';
-import { AUTH_ERROR } from '../auth.constants';
+import { AUTH_ERROR, EMAIL_VERIFICATION } from '../auth.constants';
 import { isAdmin } from '../roles';
 import { assertOwnOrdinarySession } from '../session-guards';
 import { deviceLabel } from '../device-label';
@@ -95,10 +95,11 @@ export const qrLogin = () => {
           if (result.status !== 'approved') return ctx.json(result);
 
           // Le compte a pu changer entre-temps (supprimé, devenu administrateur,
-          // adresse changée et pas encore vérifiée).
+          // adresse changée et pas encore vérifiée, quand on les vérifie).
           const { internalAdapter } = ctx.context;
           const user = await internalAdapter.findUserById(result.userId);
-          if (!user || isAdmin(user) || !user.emailVerified) {
+          const isUnverified = EMAIL_VERIFICATION && !user?.emailVerified;
+          if (!user || isAdmin(user) || isUnverified) {
             return ctx.json({ status: 'denied' });
           }
 

@@ -105,8 +105,8 @@ function assertOwnSession(ctx: GenericEndpointContext) {
  * Plugin Better Auth : les appareils de confiance.
  *
  * Aucun appareil n'est de confiance par défaut. Un navigateur le devient
- * quand on s'y connecte avec email, mot de passe et code reçu par email
- * (`sign-in-code/`) en cochant « Se souvenir de cet appareil » (en-tête
+ * quand on s'y connecte avec email et mot de passe (puis le code reçu par
+ * email, si `EMAIL_VERIFICATION` est activée : `sign-in-code/`) en cochant « Se souvenir de cet appareil » (en-tête
  * `x-trust-device`, retenu avec la demande de code) : un jeton aléatoire lui est
  * remis dans un cookie httpOnly signé, et seule son empreinte est gardée en
  * base. Il peut ensuite se reconnecter par simple adresse email

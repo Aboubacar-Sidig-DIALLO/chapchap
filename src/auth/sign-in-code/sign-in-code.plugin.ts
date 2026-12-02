@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { CLIENT_ORIGIN } from '../../config';
 import type { MailMessage } from '../../mail/mail.types';
 import { existingAccountSignUpEmail } from '../../mail/templates/auth-emails';
-import { AUTH_ERROR } from '../auth.constants';
+import { AUTH_ERROR, EMAIL_VERIFICATION } from '../auth.constants';
 import {
   asksToTrust,
   isTrustedHere,
@@ -137,98 +137,109 @@ function emailFromBody(ctx: GenericEndpointContext): string | null {
  * clé d'accès, liée à l'appareil, n'a pas besoin du code pour un nouvel
  * appareil ; le QR code est confirmé depuis un appareil déjà connecté (donc
  * vérifié), et refusé sinon (`qr-login.plugin.ts`).
+ *
+ * Tout cela seulement si `EMAIL_VERIFICATION` est activée : sinon, aucun
+ * code n'est demandé, et les sessions s'ouvrent comme Better Auth les ouvre
+ * (« Se souvenir de cet appareil » est alors appliqué par `known-devices`).
  */
 export const signInCode = () =>
   ({
     id: 'sign-in-code',
     hooks: {
-      after: [
-        {
-          matcher: (ctx) => ctx.path === PASSWORD_SIGN_IN_PATH,
-          handler: createAuthMiddleware(async (ctx) => {
-            const returned = ctx.context.returned;
+      after: !EMAIL_VERIFICATION
+        ? []
+        : [
+            {
+              matcher: (ctx) => ctx.path === PASSWORD_SIGN_IN_PATH,
+              handler: createAuthMiddleware(async (ctx) => {
+                const returned = ctx.context.returned;
 
-            // Better Auth ne refuse une adresse non vérifiée qu'une fois le mot de passe juste.
-            if (isAPIError(returned)) {
-              if (returned.body?.code !== AUTH_ERROR.EMAIL_NOT_VERIFIED) return;
-              const email = emailFromBody(ctx);
-              const found =
-                email &&
-                (await ctx.context.internalAdapter.findUserByEmail(email));
-              if (!found) return;
-              await startChallenge(ctx, {
-                email: found.user.email,
-                user: found.user,
-                purpose: 'verify-email',
-                trust: asksToTrust(ctx),
-              });
-              throw EMAIL_NOT_VERIFIED;
-            }
+                // Better Auth ne refuse une adresse non vérifiée qu'une fois le mot de passe juste.
+                if (isAPIError(returned)) {
+                  if (returned.body?.code !== AUTH_ERROR.EMAIL_NOT_VERIFIED)
+                    return;
+                  const email = emailFromBody(ctx);
+                  const found =
+                    email &&
+                    (await ctx.context.internalAdapter.findUserByEmail(email));
+                  if (!found) return;
+                  await startChallenge(ctx, {
+                    email: found.user.email,
+                    user: found.user,
+                    purpose: 'verify-email',
+                    trust: asksToTrust(ctx),
+                  });
+                  throw EMAIL_NOT_VERIFIED;
+                }
 
-            const opened = ctx.context.newSession;
-            if (!opened || isImpersonated(opened.session)) return;
-            if (await isTrustedHere(ctx, opened.user.id)) return;
+                const opened = ctx.context.newSession;
+                if (!opened || isImpersonated(opened.session)) return;
+                if (await isTrustedHere(ctx, opened.user.id)) return;
 
-            await withdrawNewSession(ctx);
-            await startChallenge(ctx, {
-              email: opened.user.email,
-              user: opened.user,
-              purpose: 'new-device',
-              trust: asksToTrust(ctx),
-            });
-            throw CODE_REQUIRED;
-          }),
-        },
-        {
-          // Appareil de confiance ou clé d'accès, mais adresse pas (ou plus) vérifiée.
-          matcher: (ctx) => PASSWORDLESS_SIGN_IN_PATHS.has(ctx.path ?? ''),
-          handler: createAuthMiddleware(async (ctx) => {
-            const opened = ctx.context.newSession;
-            if (!opened || opened.user.emailVerified) return;
-            await withdrawNewSession(ctx);
-            await startChallenge(ctx, {
-              email: opened.user.email,
-              user: opened.user,
-              purpose: 'verify-email',
-              trust: false,
-            });
-            throw EMAIL_NOT_VERIFIED;
-          }),
-        },
-        {
-          // Réponse identique que l'adresse soit libre ou non : un vrai compte
-          // reçoit son code ; une adresse déjà inscrite, un avertissement à son
-          // titulaire, et la demande n'est qu'un leurre.
-          matcher: (ctx) => ctx.path === SIGN_UP_PATH,
-          handler: createAuthMiddleware(async (ctx) => {
-            const parsed = signUpResponseSchema.safeParse(ctx.context.returned);
-            const email = emailFromBody(ctx);
-            if (!parsed.success || !email) return;
-            const { internalAdapter } = ctx.context;
+                await withdrawNewSession(ctx);
+                await startChallenge(ctx, {
+                  email: opened.user.email,
+                  user: opened.user,
+                  purpose: 'new-device',
+                  trust: asksToTrust(ctx),
+                });
+                throw CODE_REQUIRED;
+              }),
+            },
+            {
+              // Appareil de confiance ou clé d'accès, mais adresse pas (ou plus) vérifiée.
+              matcher: (ctx) => PASSWORDLESS_SIGN_IN_PATHS.has(ctx.path ?? ''),
+              handler: createAuthMiddleware(async (ctx) => {
+                const opened = ctx.context.newSession;
+                if (!opened || opened.user.emailVerified) return;
+                await withdrawNewSession(ctx);
+                await startChallenge(ctx, {
+                  email: opened.user.email,
+                  user: opened.user,
+                  purpose: 'verify-email',
+                  trust: false,
+                });
+                throw EMAIL_NOT_VERIFIED;
+              }),
+            },
+            {
+              // Réponse identique que l'adresse soit libre ou non : un vrai compte
+              // reçoit son code ; une adresse déjà inscrite, un avertissement à son
+              // titulaire, et la demande n'est qu'un leurre.
+              matcher: (ctx) => ctx.path === SIGN_UP_PATH,
+              handler: createAuthMiddleware(async (ctx) => {
+                const parsed = signUpResponseSchema.safeParse(
+                  ctx.context.returned,
+                );
+                const email = emailFromBody(ctx);
+                if (!parsed.success || !email) return;
+                const { internalAdapter } = ctx.context;
 
-            const created = await internalAdapter.findUserById(
-              parsed.data.user.id,
-            );
-            if (created && !created.emailVerified) {
-              await startChallenge(ctx, {
-                email,
-                user: created,
-                purpose: 'sign-up',
-                trust: false,
-              });
-              return;
-            }
-            const existing = await internalAdapter.findUserByEmail(email);
-            await startChallenge(ctx, {
-              email,
-              user: null,
-              purpose: 'sign-up',
-              trust: false,
-              message: existing ? existingAccountEmail(existing.user) : null,
-            });
-          }),
-        },
-      ],
+                const created = await internalAdapter.findUserById(
+                  parsed.data.user.id,
+                );
+                if (created && !created.emailVerified) {
+                  await startChallenge(ctx, {
+                    email,
+                    user: created,
+                    purpose: 'sign-up',
+                    trust: false,
+                  });
+                  return;
+                }
+                const existing = await internalAdapter.findUserByEmail(email);
+                await startChallenge(ctx, {
+                  email,
+                  user: null,
+                  purpose: 'sign-up',
+                  trust: false,
+                  message: existing
+                    ? existingAccountEmail(existing.user)
+                    : null,
+                });
+              }),
+            },
+          ],
     },
 
     endpoints: {

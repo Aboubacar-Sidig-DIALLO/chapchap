@@ -33,6 +33,7 @@ Le serveur écoute sur `http://localhost:3001`.
 | `CLIENT_ORIGIN` | `http://localhost:3000` | Origine du front autorisée (CORS)      |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | — | Clés des notifications push (`npx web-push generate-vapid-keys`). Sans elles, pas de notifications. À garder : en changer désabonne tous les navigateurs. |
 | `VAPID_SUBJECT` | `mailto:notifications@localhost` | Contact de l'expéditeur des notifications (`mailto:` ou `https:`), exigé par Apple en production. |
+| `EMAIL_VERIFICATION` | `false` | `true` : un code envoyé par email vérifie l'adresse avant d'ouvrir la session, à l'inscription et à la connexion depuis un nouvel appareil. Par défaut, la session s'ouvre aussitôt, sans email. |
 | `MAIL_TRANSPORT` | `console` (hors production) | Envoi des emails (codes de vérification, alertes de connexion) : `mailtrap` (API), `smtp` (tout serveur SMTP) ou `console` (écrits dans les journaux). Obligatoire en production. |
 | `MAIL_FROM_EMAIL` / `MAIL_FROM_NAME` | — / `Chat` | Expéditeur, d'un domaine vérifié chez le fournisseur. |
 | `MAIL_HOURLY_LIMIT` / `MAIL_DAILY_LIMIT` | `200` / `1000` | Plafonds d'emails de toute l'application : garde-fou du budget contre les abus (voir `src/mail/mail-quota.ts`). S'y ajoutent des plafonds par destinataire et par adresse IP. |

@@ -5,6 +5,18 @@ export const MAX_NAME_LENGTH = 32;
 export const SESSION_EXPIRES_IN_SECONDS = 30 * 24 * 60 * 60;
 export const SESSION_UPDATE_AGE_SECONDS = 24 * 60 * 60;
 
+/**
+ * Vérification par code envoyé par email (`EMAIL_VERIFICATION=true`) : à
+ * l'inscription, et à la connexion depuis un nouvel appareil ou avec une
+ * adresse pas encore vérifiée ; la session ne s'ouvre qu'une fois le code
+ * saisi (`sign-in-code/`).
+ *
+ * Désactivée par défaut : inscription et connexion ouvrent la session
+ * aussitôt, sans email. Seul « Mot de passe oublié » envoie encore un code
+ * (et vérifie l'adresse au passage).
+ */
+export const EMAIL_VERIFICATION = process.env.EMAIL_VERIFICATION === 'true';
+
 /** Tentatives d'inscription / connexion autorisées par adresse IP et par minute. */
 export const AUTH_RATE_LIMIT_PER_MINUTE = 5;
 

@@ -16,6 +16,7 @@ import {
   MIN_PASSWORD_LENGTH,
   SESSION_EXPIRES_IN_SECONDS,
   SESSION_UPDATE_AGE_SECONDS,
+  EMAIL_VERIFICATION,
 } from './auth.constants';
 import { CLIENT_IP_HEADER } from './client-ip';
 import { emailOnly } from './email-only.plugin';
@@ -88,13 +89,14 @@ async function isAdminEmailChange(
 
 /**
  * Authentification :
- * - inscription : nom (ou pseudo), email et mot de passe → compte créé, puis
- *   code envoyé par email, qui vérifie l'adresse et ouvre la session
+ * - inscription : nom (ou pseudo), email et mot de passe → compte créé et
+ *   session ouverte ;
+ * - connexion avec email et mot de passe (`/sign-in/email`). L'appareil ne
+ *   devient de confiance que si on le demande (« Se souvenir de cet appareil ») ;
+ * - avec `EMAIL_VERIFICATION` (désactivée par défaut), un code envoyé par
+ *   email est exigé avant d'ouvrir la session : à l'inscription, et à la
+ *   connexion depuis un appareil qui n'est pas de confiance pour ce compte
  *   (`./sign-in-code/`) ;
- * - connexion avec email et mot de passe (`/sign-in/email`) : depuis un
- *   appareil qui n'est pas de confiance pour ce compte, un code est ensuite
- *   envoyé par email, et la session ne s'ouvre qu'une fois saisi. L'appareil
- *   ne devient de confiance que si on le demande (« Se souvenir de cet appareil ») ;
  * - connexion par email seul, depuis un appareil de confiance seulement
  *   (`./email-only.plugin.ts`, `./known-devices/`) ;
  * - clé d'accès ou QR code, en complément ;
@@ -133,11 +135,15 @@ export const auth = betterAuth({
   advanced: { ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] } },
 
   // Mots de passe hachés par Better Auth (scrypt), jamais gardés ni renvoyés
-  // en clair. Pas de session avant que l'adresse soit vérifiée : l'inscription
-  // répond alors de la même façon que l'adresse ait déjà un compte ou non.
+  // en clair. Avec la vérification à l'inscription, pas de session avant que
+  // l'adresse soit vérifiée : l'inscription répond alors de la même façon que
+  // l'adresse ait déjà un compte ou non. Sans elle, la session s'ouvre dès
+  // l'inscription, et une adresse déjà inscrite est refusée (« Un compte
+  // existe déjà ») : le plafond de `/sign-up/email` freine qui voudrait s'en
+  // servir pour sonder les adresses.
   emailAndPassword: {
     enabled: true,
-    requireEmailVerification: true,
+    requireEmailVerification: EMAIL_VERIFICATION,
     minPasswordLength: MIN_PASSWORD_LENGTH,
     maxPasswordLength: MAX_PASSWORD_LENGTH,
     // Mot de passe oublié : par code, avec son propre plugin (`password-reset/`).
