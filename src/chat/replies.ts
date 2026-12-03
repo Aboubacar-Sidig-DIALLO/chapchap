@@ -35,11 +35,15 @@ export type ReplyParsing =
 const INVALID_REPLY = 'Réponse invalide';
 const REPLY_GONE = "Le message auquel vous répondez n'est plus disponible";
 const INVALID_MOMENT = "Ce moment n'existe pas dans le vocal";
+const ROUND_TABLE_REPLY =
+  'Un tour de table se répond avec son bouton « Répondre »';
 
 /**
  * Vérifie la référence envoyée par un client : le message cité doit être
  * encore là (ni supprimé, ni trace d'appel) et le moment, s'il y en a un,
- * tomber dans son vocal. Absente (`undefined` ou `null`) : pas de réponse.
+ * tomber dans son vocal. Un tour de table ne se cite pas : on y répond
+ * seulement par sa propre réponse, qui reste scellée.
+ * Absente (`undefined` ou `null`) : pas de réponse.
  */
 export function parseReplyTo(
   raw: unknown,
@@ -57,6 +61,7 @@ export function parseReplyTo(
   if (!target || target.deletedBy || target.call) {
     return { ok: false, error: REPLY_GONE };
   }
+  if (target.roundTable) return { ok: false, error: ROUND_TABLE_REPLY };
   if (atMs === undefined || atMs === null)
     return { ok: true, replyTo: { messageId } };
   if (!isMomentOf(target, atMs)) return { ok: false, error: INVALID_MOMENT };

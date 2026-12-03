@@ -63,6 +63,25 @@ describe('Réponses et moments d’un vocal', () => {
       expect(parseReplyTo({ messageId: 'text' }, find).ok).toBe(false);
     });
 
+    it('refuse de citer un tour de table : on y répond par son bouton', () => {
+      const store = new ConversationStore();
+      store.addMessage(
+        {
+          id: 'table',
+          author: alice,
+          content: 'Ta meilleure nouvelle ?',
+          attachments: [],
+          createdAt,
+        },
+        {
+          recipientIds: ['bob'],
+          roundTable: { question: 'Ta meilleure nouvelle ?' },
+        },
+      );
+      const find = (id: string) => store.find(id);
+      expect(parseReplyTo({ messageId: 'table' }, find).ok).toBe(false);
+    });
+
     it('refuse un moment hors du vocal, ou sur un message sans vocal', () => {
       const { find } = setup();
       for (const atMs of [-1, 60_001, 1.5, '42', Number.NaN]) {
