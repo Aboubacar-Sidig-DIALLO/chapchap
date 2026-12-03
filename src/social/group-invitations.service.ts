@@ -7,6 +7,7 @@ import {
 import { InjectPrisma } from '../database/database.module';
 import type { Prisma, PrismaClient } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
+import { voiceDescriptionOf } from './group-voices.service';
 import { canInvite, roleOf } from './group-rights';
 import {
   assertUnlocked,
@@ -27,6 +28,10 @@ const INVITATION_INCLUDE = {
       id: true,
       name: true,
       photo: true,
+      description: true,
+      voiceDescription: true,
+      voiceDescriptionMs: true,
+      voiceDescriptionWaveform: true,
       ownerId: true,
       lockedAt: true,
       members: {
@@ -169,6 +174,8 @@ function toInvitation(invitation: StoredInvitation): GroupInvitation {
       id: group.id,
       name: group.name,
       photoUrl: GroupPhotosService.url(group.photo),
+      description: group.description,
+      voiceDescription: voiceDescriptionOf(group),
       members: group.members.map((member) => ({
         ...member.user,
         role: roleOf(group.ownerId, member),

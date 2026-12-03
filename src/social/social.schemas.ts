@@ -4,6 +4,7 @@ import {
   CALL_DESCRIPTION_MAX_LENGTH,
   CALL_TITLE_MAX_LENGTH,
   GROUP_MAX_MEMBERS,
+  GROUP_DESCRIPTION_MAX_LENGTH,
   GROUP_NAME_MAX_LENGTH,
   SEARCH_MAX_LENGTH,
   SEARCH_MIN_LENGTH,
@@ -47,17 +48,57 @@ const expiresAtSchema = z.iso
   .transform((value) => new Date(value))
   .nullable();
 
-export const createGroupSchema = z.object({
-  name: groupNameSchema,
-  memberIds: memberIdsSchema,
-  expiresAt: expiresAtSchema.default(null),
-});
+/** Quelques mots sur le groupe ; vide, il n'y en a pas. */
+const groupDescriptionSchema = z
+  .string()
+  .trim()
+  .max(GROUP_DESCRIPTION_MAX_LENGTH, {
+    error: `La description tient en ${GROUP_DESCRIPTION_MAX_LENGTH} caractères`,
+  })
+  .transform((text) => text || null)
+  .nullable();
+
+/**
+ * La présentation d'un groupe : quelques mots, ou un vocal déjà envoyé
+ * (`POST /attachments`) — l'un ou l'autre ; aucun des deux : pas de présentation.
+ */
+const groupPresentationFields = {
+  description: groupDescriptionSchema.default(null),
+  voiceAttachmentId: idSchema.nullable().default(null),
+};
+
+const isOneOrTheOther = (presentation: {
+  description: string | null;
+  voiceAttachmentId: string | null;
+}) => !(presentation.description && presentation.voiceAttachmentId);
+
+const ONE_OR_THE_OTHER = {
+  error: 'Présentez le groupe par écrit ou de vive voix, pas les deux',
+};
+
+export const createGroupSchema = z
+  .object({
+    name: groupNameSchema,
+    memberIds: memberIdsSchema,
+    expiresAt: expiresAtSchema.default(null),
+    ...groupPresentationFields,
+  })
+  .refine(isOneOrTheOther, ONE_OR_THE_OTHER);
 
 export type CreateGroupInput = z.infer<typeof createGroupSchema>;
 
 export const renameGroupSchema = z.object({ name: groupNameSchema });
 
 export type RenameGroupInput = z.infer<typeof renameGroupSchema>;
+
+/** Nouvelle présentation du groupe, qui remplace l'ancienne ; les deux à `null` : la supprimer. */
+export const groupDescriptionUpdateSchema = z
+  .object(groupPresentationFields)
+  .refine(isOneOrTheOther, ONE_OR_THE_OTHER);
+
+export type GroupDescriptionInput = z.infer<
+  typeof groupDescriptionUpdateSchema
+>;
 
 /** Amis à inviter dans un groupe : ils y entreront en acceptant. */
 export const inviteToGroupSchema = z.object({ memberIds: memberIdsSchema });

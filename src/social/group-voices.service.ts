@@ -1,0 +1,172 @@
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, open, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { AttachmentsService } from '../attachments/attachments.service';
+import {
+  GROUP_VOICE_DESCRIPTION_MAX_MS,
+  GROUP_VOICE_DESCRIPTION_MIN_MS,
+} from './social.constants';
+import type { GroupVoiceDescription } from './social.types';
+
+/**
+ * Formats acceptés — ceux qu'enregistrent les navigateurs (WebM, Ogg ; MP4
+ * sur Safari) —, reconnus à leur signature, jamais au type annoncé par le client.
+ */
+const FORMATS = [
+  {
+    extension: 'webm',
+    mimeType: 'audio/webm',
+    matches: (bytes: Buffer) =>
+      bytes.subarray(0, 4).equals(Buffer.from('1a45dfa3', 'hex')),
+  },
+  {
+    extension: 'ogg',
+    mimeType: 'audio/ogg',
+    matches: (bytes: Buffer) => bytes.toString('ascii', 0, 4) === 'OggS',
+  },
+  {
+    extension: 'm4a',
+    mimeType: 'audio/mp4',
+    matches: (bytes: Buffer) => bytes.toString('ascii', 4, 8) === 'ftyp',
+  },
+] as const;
+
+/** Nom d'un fichier stocké : un UUID aléatoire et son extension, rien d'autre. */
+const VOICE_NAME =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webm|ogg|m4a)$/;
+
+const UNAVAILABLE =
+  'Cette présentation vocale n’est plus disponible : enregistrez-la à nouveau';
+
+/** Une présentation vocale gardée : son fichier, sa durée et son onde. */
+export interface StoredVoice {
+  file: string;
+  durationMs: number;
+  waveform: number[];
+}
+
+/** La présentation vocale d'un groupe telle que la base la garde ; `null` sans elle. */
+export function voiceDescriptionOf(group: {
+  voiceDescription: string | null;
+  voiceDescriptionMs: number | null;
+  voiceDescriptionWaveform: number[];
+}): GroupVoiceDescription | null {
+  if (!group.voiceDescription || !group.voiceDescriptionMs) return null;
+  return {
+    url: GroupVoicesService.url(group.voiceDescription),
+    durationMs: group.voiceDescriptionMs,
+    waveform: group.voiceDescriptionWaveform,
+  };
+}
+
+/** Les colonnes du groupe pour cette présentation vocale ; `null` : aucune. */
+export function voiceColumns(voice: StoredVoice | null) {
+  return {
+    voiceDescription: voice?.file ?? null,
+    voiceDescriptionMs: voice?.durationMs ?? null,
+    voiceDescriptionWaveform: voice?.waveform ?? [],
+  };
+}
+
+/** Un fichier servi : où le lire, et sous quel type. */
+export interface VoiceFile {
+  path: string;
+  mimeType: string;
+}
+
+/**
+ * Présentations vocales des groupes, sur disque et durables (comme leurs
+ * photos), quand les vocaux d'une conversation, eux, disparaissent. Chaque
+ * fichier reçoit un nom aléatoire : son adresse sert de clé d'accès et peut
+ * être mise en cache indéfiniment.
+ */
+@Injectable()
+export class GroupVoicesService implements OnModuleInit {
+  private readonly logger = new Logger('GroupVoices');
+  private readonly dir =
+    process.env.GROUP_VOICE_DIR ??
+    join(process.cwd(), 'storage', 'group-voices');
+
+  constructor(private readonly attachments: AttachmentsService) {}
+
+  async onModuleInit() {
+    await mkdir(this.dir, { recursive: true });
+  }
+
+  /** Adresse publique d'une présentation vocale, relative à l'API. */
+  static url(file: string): string {
+    return `/group-voices/${file}`;
+  }
+
+  /**
+   * Garde pour de bon un vocal déjà envoyé (`POST /attachments`) : il est
+   * vérifié (vocal, durée, format), puis copié hors des pièces jointes, qui
+   * expirent. Le vocal d'origine reste à effacer, une fois le groupe créé
+   * (`discardUpload`).
+   */
+  async adopt(attachmentId: string): Promise<StoredVoice> {
+    const stored = this.attachments.findPublic(attachmentId);
+    const voice = stored?.attachment.voice;
+    if (!stored || !voice) throw new BadRequestException(UNAVAILABLE);
+    if (
+      voice.durationMs < GROUP_VOICE_DESCRIPTION_MIN_MS ||
+      voice.durationMs > GROUP_VOICE_DESCRIPTION_MAX_MS
+    ) {
+      throw new BadRequestException(
+        `Une présentation vocale dure ${GROUP_VOICE_DESCRIPTION_MAX_MS / 1000} secondes au plus`,
+      );
+    }
+
+    const head = await readHead(stored.path);
+    const format = FORMATS.find((candidate) => candidate.matches(head));
+    if (!format) {
+      throw new BadRequestException('Format audio non pris en charge');
+    }
+    const file = `${randomUUID()}.${format.extension}`;
+    await copyFile(stored.path, join(this.dir, file));
+    return { file, durationMs: voice.durationMs, waveform: voice.waveform };
+  }
+
+  /** Efface le vocal envoyé, une fois sa copie durable en place. */
+  async discardUpload(attachmentId: string) {
+    const stored = this.attachments.findPublic(attachmentId);
+    if (stored) await this.attachments.discard([stored.attachment]);
+  }
+
+  /** Le fichier `name`, si ce nom est bien celui d'un vocal stocké ; sinon `null`. */
+  find(name: string): VoiceFile | null {
+    if (!VOICE_NAME.test(name)) return null;
+    const extension = name.slice(name.lastIndexOf('.') + 1);
+    const format = FORMATS.find((item) => item.extension === extension);
+    return format
+      ? { path: join(this.dir, name), mimeType: format.mimeType }
+      : null;
+  }
+
+  /** Supprime le vocal d'un groupe disparu (sans effet si `null`). */
+  async remove(name: string | null) {
+    const voice = name ? this.find(name) : null;
+    if (!voice) return;
+    await rm(voice.path, { force: true }).catch((error: unknown) =>
+      this.logger.warn(`Vocal non supprimé : ${String(error)}`),
+    );
+  }
+}
+
+/** Les premiers octets d'un fichier : de quoi reconnaître sa signature. */
+async function readHead(path: string, length = 12): Promise<Buffer> {
+  const handle = await open(path, 'r');
+  try {
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}

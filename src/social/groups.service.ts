@@ -21,6 +21,11 @@ import { type MuteDuration, muteFor, toGroupMute } from './group-mute';
 import { scheduledCallError } from './scheduled-call';
 import { GroupPhotosService } from './group-photos.service';
 import {
+  GroupVoicesService,
+  voiceColumns,
+  voiceDescriptionOf,
+} from './group-voices.service';
+import {
   ALL_ALLOWED,
   canInvite,
   GROUP_LOCKED,
@@ -86,6 +91,21 @@ type GroupWithMembers = Prisma.GroupGetPayload<{
 }>;
 
 /** Un groupe, ceux qu'on vient d'y inviter et ceux qui y sont entrés d'emblée, à prévenir. */
+/** Ce qu'il faut pour créer un groupe (déjà validé). */
+export interface NewGroup {
+  name: string;
+  memberIds: string[];
+  expiresAt: Date | null;
+  description: string | null;
+  /** Présentation vocale : un vocal déjà envoyé (`POST /attachments`). */
+  voiceAttachmentId: string | null;
+}
+
+/** Les fichiers d'un groupe, à effacer du disque quand il disparaît. */
+const GROUP_FILES = { photo: true, voiceDescription: true } as const;
+
+type GroupFiles = { photo: string | null; voiceDescription: string | null };
+
 export interface GroupInvited {
   group: GroupSummary;
   invitedIds: string[];
@@ -168,6 +188,7 @@ export class GroupsService {
     private readonly friendsService: FriendsService,
     private readonly ongoingCalls: OngoingCallsService,
     private readonly groupPhotos: GroupPhotosService,
+    private readonly groupVoices: GroupVoicesService,
     private readonly conversationAccess: ConversationAccessService,
   ) {}
 
@@ -214,14 +235,12 @@ export class GroupsService {
 
     const empty = await this.prisma.group.findMany({
       where: { id: { in: groupIds }, members: { none: {} } },
-      select: { id: true, photo: true },
+      select: { id: true, ...GROUP_FILES },
     });
     await this.prisma.group.deleteMany({
       where: { id: { in: empty.map((group) => group.id) } },
     });
-    await Promise.all(
-      empty.map((group) => this.groupPhotos.remove(group.photo)),
-    );
+    await Promise.all(empty.map((group) => this.removeFiles(group)));
 
     const ownerless = await this.prisma.group.findMany({
       where: { id: { in: groupIds }, ownerId: null },
@@ -293,33 +312,45 @@ export class GroupsService {
    * Crée un groupe dont le créateur est le propriétaire, et seul membre : ses
    * amis choisis y sont invités, ils le rejoindront en acceptant. Avec
    * `expiresAt`, il est éphémère : il se dissoudra tout seul à cette date.
+   * Il peut se présenter : quelques mots (`description`), et/ou un vocal déjà
+   * envoyé (`voiceAttachmentId`), gardé pour de bon.
    */
-  async create(
-    userId: string,
-    {
-      name,
-      memberIds,
-      expiresAt,
-    }: { name: string; memberIds: string[]; expiresAt: Date | null },
-  ): Promise<GroupInvited> {
+  async create(userId: string, input: NewGroup): Promise<GroupInvited> {
+    const { name, memberIds, expiresAt, description, voiceAttachmentId } =
+      input;
     if (expiresAt) assertLifetime(expiresAt);
     const friendIds = await this.validFriendIds(userId, memberIds);
+    // Vérifiée et copiée avant la création : un vocal refusé n'en laisse aucune trace.
+    const voice = voiceAttachmentId
+      ? await this.groupVoices.adopt(voiceAttachmentId)
+      : null;
 
-    const group = await this.prisma.group.create({
-      data: {
-        name,
-        expiresAt,
-        ownerId: userId,
-        members: { create: { userId } },
-        invitations: {
-          create: friendIds.map((inviteeId) => ({
-            inviteeId,
-            inviterId: userId,
-          })),
+    let group: GroupWithMembers;
+    try {
+      group = await this.prisma.group.create({
+        data: {
+          name,
+          expiresAt,
+          description,
+          ...voiceColumns(voice),
+          ownerId: userId,
+          members: { create: { userId } },
+          invitations: {
+            create: friendIds.map((inviteeId) => ({
+              inviteeId,
+              inviterId: userId,
+            })),
+          },
         },
-      },
-      include: GROUP_INCLUDE,
-    });
+        include: GROUP_INCLUDE,
+      });
+    } catch (error) {
+      await this.groupVoices.remove(voice?.file ?? null);
+      throw error;
+    }
+    if (voiceAttachmentId) {
+      await this.groupVoices.discardUpload(voiceAttachmentId);
+    }
     return {
       group: this.toSummary(group, userId),
       invitedIds: friendIds,
@@ -335,6 +366,47 @@ export class GroupsService {
   ): Promise<GroupSummary> {
     await this.require(this.prisma, userId, groupId, 'owner');
     return this.update(userId, groupId, { name });
+  }
+
+  /**
+   * Remplace la présentation du groupe (propriétaire) : quelques mots, ou un
+   * vocal déjà envoyé — l'un ou l'autre ; aucun des deux la supprime.
+   * L'ancien vocal est effacé du disque.
+   */
+  async setDescription(
+    userId: string,
+    groupId: string,
+    {
+      description,
+      voiceAttachmentId,
+    }: { description: string | null; voiceAttachmentId: string | null },
+  ): Promise<GroupSummary> {
+    // Vérifié avant d'écrire quoi que ce soit sur le disque.
+    const { voiceDescription: previous } = await this.require(
+      this.prisma,
+      userId,
+      groupId,
+      'owner',
+    );
+    const voice = voiceAttachmentId
+      ? await this.groupVoices.adopt(voiceAttachmentId)
+      : null;
+
+    let group: GroupSummary;
+    try {
+      group = await this.update(userId, groupId, {
+        description,
+        ...voiceColumns(voice),
+      });
+    } catch (error) {
+      await this.groupVoices.remove(voice?.file ?? null);
+      throw error;
+    }
+    await this.groupVoices.remove(previous);
+    if (voiceAttachmentId) {
+      await this.groupVoices.discardUpload(voiceAttachmentId);
+    }
+    return group;
   }
 
   /**
@@ -534,7 +606,7 @@ export class GroupsService {
       const result = await this.prisma.$transaction(async (tx) => {
         const group = await tx.group.findFirst({
           where: { id, expiresAt: { lte: now } },
-          select: { name: true, photo: true },
+          select: { name: true, ...GROUP_FILES },
         });
         if (!group) return null;
         const memberIds = await memberIdsOf(tx, id);
@@ -543,12 +615,12 @@ export class GroupsService {
         return {
           group: { id, name: group.name },
           memberIds,
-          photo: group.photo,
+          files: group,
         };
       });
       if (!result) continue;
 
-      await this.groupPhotos.remove(result.photo);
+      await this.removeFiles(result.files);
       dissolved.push({ group: result.group, memberIds: result.memberIds });
     }
     return dissolved;
@@ -773,18 +845,18 @@ export class GroupsService {
   /**
    * Quitte un groupe. Le propriétaire désigne son successeur (`successorId`),
    * obligatoire tant qu'il reste quelqu'un ; le dernier à partir supprime le
-   * groupe (et sa photo). Renvoie les membres restants, à prévenir.
+   * groupe (et ses fichiers). Renvoie les membres restants, à prévenir.
    */
   async leave(
     userId: string,
     groupId: string,
     successorId?: string,
   ): Promise<string[]> {
-    const { remaining, deletedPhoto } = await this.prisma.$transaction(
+    const { remaining, deletedFiles } = await this.prisma.$transaction(
       async (tx) => {
         const group = await tx.group.findFirst({
           where: { id: groupId, members: { some: { userId } } },
-          select: { ownerId: true, photo: true },
+          select: { ownerId: true, ...GROUP_FILES },
         });
         if (!group) throw new NotFoundException(NOT_FOUND);
 
@@ -794,22 +866,22 @@ export class GroupsService {
         const remaining = await memberIdsOf(tx, groupId);
         if (remaining.length === 0) {
           await tx.group.delete({ where: { id: groupId } });
-          return { remaining, deletedPhoto: group.photo };
+          return { remaining, deletedFiles: group };
         }
         if (group.ownerId === userId) {
           await transferOwnership(tx, groupId, remaining, successorId);
         }
-        return { remaining, deletedPhoto: null };
+        return { remaining, deletedFiles: null };
       },
     );
 
-    await this.groupPhotos.remove(deletedPhoto);
+    if (deletedFiles) await this.removeFiles(deletedFiles);
     return remaining;
   }
 
   /**
-   * Le propriétaire supprime le groupe, pour tous : membres, invitations et
-   * photo disparaissent avec lui. Il en recopie le nom (`confirmName`), pour
+   * Le propriétaire supprime le groupe, pour tous : membres, invitations,
+   * photo et présentation vocale disparaissent avec lui. Il en recopie le nom (`confirmName`), pour
    * que ce ne soit jamais un accident. Renvoie le groupe et ses membres d'alors.
    */
   async delete(
@@ -817,7 +889,7 @@ export class GroupsService {
     groupId: string,
     confirmName: string,
   ): Promise<DeletedGroup> {
-    const { deleted, photo } = await this.prisma.$transaction(async (tx) => {
+    const { deleted, files } = await this.prisma.$transaction(async (tx) => {
       const group = await this.require(tx, userId, groupId, 'owner');
       if (!confirmsGroupName(confirmName, group.name)) {
         throw new BadRequestException(
@@ -829,12 +901,20 @@ export class GroupsService {
       await tx.group.delete({ where: { id: groupId } });
       return {
         deleted: { group: { id: groupId, name: group.name }, memberIds },
-        photo: group.photo,
+        files: group,
       };
     });
 
-    await this.groupPhotos.remove(photo);
+    await this.removeFiles(files);
     return deleted;
+  }
+
+  /** Efface du disque la photo et la présentation vocale d'un groupe disparu. */
+  private async removeFiles({ photo, voiceDescription }: GroupFiles) {
+    await Promise.all([
+      this.groupPhotos.remove(photo),
+      this.groupVoices.remove(voiceDescription),
+    ]);
   }
 
   /** Modifie le groupe ; renvoie son résumé tel que `viewerId` (l'auteur du changement) le voit. */
@@ -904,6 +984,8 @@ export class GroupsService {
       id: group.id,
       name: group.name,
       photoUrl: GroupPhotosService.url(group.photo),
+      description: group.description,
+      voiceDescription: voiceDescriptionOf(group),
       ownerId: group.ownerId,
       createdAt: group.createdAt.toISOString(),
       members: group.members.map((member) => ({
@@ -963,7 +1045,12 @@ export async function requireRole(
       userId: true,
       role: true,
       group: {
-        select: { name: true, ownerId: true, photo: true, lockedAt: true },
+        select: {
+          name: true,
+          ownerId: true,
+          lockedAt: true,
+          ...GROUP_FILES,
+        },
       },
     },
   });

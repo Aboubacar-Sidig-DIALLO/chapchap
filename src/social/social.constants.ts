@@ -29,3 +29,11 @@ export const SCHEDULED_CALL_SWEEP_MS = 5 * 1000;
 /** Le sujet d'un appel prévu, et ses détails — à garder synchronisés avec le front. */
 export const CALL_TITLE_MAX_LENGTH = 60;
 export const CALL_DESCRIPTION_MAX_LENGTH = 280;
+
+/**
+ * Présentation d'un groupe, choisie à sa création : quelques mots, et/ou un
+ * court vocal — à garder synchronisés avec le front.
+ */
+export const GROUP_DESCRIPTION_MAX_LENGTH = 300;
+export const GROUP_VOICE_DESCRIPTION_MIN_MS = 1000;
+export const GROUP_VOICE_DESCRIPTION_MAX_MS = 60 * 1000;

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AttachmentsModule } from '../attachments/attachments.module';
 import { PushModule } from '../push/push.module';
 import { AccountEventsListener } from './account-events.listener';
 import { ConversationAccessService } from './conversation-access.service';
@@ -11,6 +12,8 @@ import { GroupJoinRequestsController } from './group-join-requests.controller';
 import { GroupJoinRequestsService } from './group-join-requests.service';
 import { GroupPhotosController } from './group-photos.controller';
 import { GroupPhotosService } from './group-photos.service';
+import { GroupVoicesController } from './group-voices.controller';
+import { GroupVoicesService } from './group-voices.service';
 import { GroupsController } from './groups.controller';
 import { GroupsService } from './groups.service';
 import { OngoingCallsService } from './ongoing-calls.service';
@@ -27,14 +30,16 @@ import { SocialGateway } from './social.gateway';
  * du module d'appel les appels en cours, pour les annoncer.
  */
 @Module({
-  // Ce qui est annoncé sur l'accueil l'est aussi par notification push.
-  imports: [PushModule],
+  // Ce qui est annoncé sur l'accueil l'est aussi par notification push ; la
+  // présentation vocale d'un groupe arrive comme une pièce jointe.
+  imports: [PushModule, AttachmentsModule],
   controllers: [
     FriendsController,
     GroupsController,
     GroupInvitationsController,
     GroupJoinRequestsController,
     GroupPhotosController,
+    GroupVoicesController,
     PinsController,
   ],
   providers: [
@@ -47,6 +52,7 @@ import { SocialGateway } from './social.gateway';
     GroupInvitationsService,
     GroupJoinRequestsService,
     GroupPhotosService,
+    GroupVoicesService,
     SocialGateway,
     SocialEvents,
     ConversationAccessService,

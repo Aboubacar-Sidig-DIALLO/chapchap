@@ -5,30 +5,37 @@ jest.mock('../database/database.module', () => ({
 
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '../generated/prisma/client';
-import { friendshipPinField, MAX_PINNED_CONVERSATIONS } from './pins';
+import { friendshipPinField, MAX_PINNED } from './pins';
 import { PinsService } from './pins.service';
 
 interface Setup {
   friendship?: { status: string } | null;
   member?: { pinnedAt: Date | null } | null;
-  /** Conversations déjà épinglées. */
-  pinned?: number;
+  /** Amis déjà épinglés. */
+  pinnedFriends?: number;
+  /** Groupes déjà épinglés. */
+  pinnedGroups?: number;
 }
 
 function setup({
   friendship = { status: 'ACCEPTED' },
   member = { pinnedAt: null },
-  pinned = 0,
+  pinnedFriends = 0,
+  pinnedGroups = 0,
 }: Setup = {}) {
   const prisma = {
     friendship: {
       findUnique: jest.fn().mockResolvedValue(friendship),
-      count: jest.fn().mockResolvedValue(0),
+      // Compté de chaque côté de la paire : tous du premier côté, aucun de l'autre.
+      count: jest
+        .fn()
+        .mockResolvedValueOnce(pinnedFriends)
+        .mockResolvedValue(0),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     groupMember: {
       findUnique: jest.fn().mockResolvedValue(member),
-      count: jest.fn().mockResolvedValue(pinned),
+      count: jest.fn().mockResolvedValue(pinnedGroups),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
@@ -74,26 +81,47 @@ describe('PinsService', () => {
     );
   });
 
-  it(`refuse une épingle de plus que ${MAX_PINNED_CONVERSATIONS}`, async () => {
-    const { service, prisma } = setup({ pinned: MAX_PINNED_CONVERSATIONS });
-    await expect(service.pinGroup('ana', 'g1')).rejects.toBeInstanceOf(
-      BadRequestException,
+  it(`refuse un groupe de plus que ${MAX_PINNED.group}`, async () => {
+    const { service, prisma } = setup({ pinnedGroups: MAX_PINNED.group });
+    await expect(service.pinGroup('ana', 'g1')).rejects.toThrow(
+      new BadRequestException(
+        `Vous avez déjà épinglé ${MAX_PINNED.group} groupes : désépinglez-en un d'abord`,
+      ),
     );
     expect(prisma.groupMember.updateMany).not.toHaveBeenCalled();
+  });
+
+  it(`refuse un ami de plus que ${MAX_PINNED.direct}`, async () => {
+    const { service, prisma } = setup({ pinnedFriends: MAX_PINNED.direct });
+    await expect(service.pinFriend('ana', 'bob')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(prisma.friendship.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('compte amis et groupes chacun de son côté', async () => {
+    const { service } = setup({
+      pinnedFriends: MAX_PINNED.direct,
+      pinnedGroups: MAX_PINNED.group - 1,
+    });
+    await expect(service.pinGroup('ana', 'g1')).resolves.toBe(true);
+
+    const other = setup({ pinnedGroups: MAX_PINNED.group });
+    await expect(other.service.pinFriend('ana', 'bob')).resolves.toBe(true);
   });
 
   it('épingler de nouveau garde sa place, même au maximum', async () => {
     const pinnedAt = new Date('2026-12-01');
     const { service, prisma } = setup({
       member: { pinnedAt },
-      pinned: MAX_PINNED_CONVERSATIONS,
+      pinnedGroups: MAX_PINNED.group,
     });
     await expect(service.pinGroup('ana', 'g1')).resolves.toBe(false);
     expect(prisma.groupMember.updateMany).not.toHaveBeenCalled();
   });
 
   it('désépingle sans vérifier la limite', async () => {
-    const { service, prisma } = setup({ pinned: MAX_PINNED_CONVERSATIONS });
+    const { service, prisma } = setup({ pinnedGroups: MAX_PINNED.group });
     await expect(service.unpinGroup('ana', 'g1')).resolves.toBe(true);
     expect(prisma.groupMember.updateMany).toHaveBeenCalledWith({
       where: { groupId: 'g1', userId: 'ana', pinnedAt: { not: null } },

@@ -171,11 +171,24 @@ export interface GroupMute {
   until: string | null;
 }
 
+/** La présentation vocale d'un groupe : de quoi l'écouter, sa durée et son onde. */
+export interface GroupVoiceDescription {
+  /** Adresse relative à l'API. */
+  url: string;
+  durationMs: number;
+  /** Amplitudes de 0 à 100. */
+  waveform: number[];
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
   /** Adresse de la photo, relative à l'API ; `null` sans photo. */
   photoUrl: string | null;
+  /** Ce qu'est le groupe, en quelques mots ; `null` sans description. */
+  description: string | null;
+  /** Sa présentation vocale ; `null` sans elle. */
+  voiceDescription: GroupVoiceDescription | null;
   /** Celui qui administre le groupe ; au départ, son créateur. */
   ownerId: string | null;
   /** Date ISO 8601. */
@@ -227,6 +240,9 @@ export interface GroupInvitation {
     id: string;
     name: string;
     photoUrl: string | null;
+    /** Sa présentation, à lire ou écouter avant d'accepter. */
+    description: string | null;
+    voiceDescription: GroupVoiceDescription | null;
     /** Par ordre d'arrivée. */
     members: InvitationGroupMember[];
   };

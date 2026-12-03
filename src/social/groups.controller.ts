@@ -27,6 +27,8 @@ import {
   createGroupSchema,
   type DeleteGroupInput,
   deleteGroupSchema,
+  type GroupDescriptionInput,
+  groupDescriptionUpdateSchema,
   type GroupLifetimeInput,
   groupLifetimeSchema,
   type GroupLockInput,
@@ -111,6 +113,27 @@ export class GroupsController {
       session.user.id,
       groupId,
       body.name,
+    );
+    this.notifyMembers(group);
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/description` : change la présentation du groupe
+   * (quelques mots, ou un vocal déjà envoyé), ou la supprime (les deux à
+   * `null`). Propriétaire ; les membres la voient aussitôt.
+   */
+  @Put(':groupId/description')
+  async setDescription(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(groupDescriptionUpdateSchema))
+    body: GroupDescriptionInput,
+  ): Promise<GroupSummary> {
+    const group = await this.groupsService.setDescription(
+      session.user.id,
+      groupId,
+      body,
     );
     this.notifyMembers(group);
     return group;

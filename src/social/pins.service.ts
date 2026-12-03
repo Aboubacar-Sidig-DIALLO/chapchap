@@ -11,17 +11,25 @@ import {
 import {
   type FriendshipPinField,
   friendshipPinField,
-  MAX_PINNED_CONVERSATIONS,
-  PIN_LIMIT_ERROR,
+  MAX_PINNED,
+  PIN_LIMIT_ERRORS,
 } from './pins';
 import { pairOf } from './social.utils';
 
 const FRIEND_NOT_FOUND = 'Ami introuvable';
 const GROUP_NOT_FOUND = 'Groupe introuvable';
 
+/** Refuse une épingle de plus quand `pinned` atteint la limite de ce type de conversation. */
+function assertRoom(type: keyof typeof MAX_PINNED, pinned: number) {
+  if (pinned >= MAX_PINNED[type]) {
+    throw new BadRequestException(PIN_LIMIT_ERRORS[type]);
+  }
+}
+
 /**
- * Épingler ses conversations préférées (amis ou groupes) en haut de
- * l'accueil, {@link MAX_PINNED_CONVERSATIONS} au plus. L'épingle est rangée
+ * Épingler ses conversations préférées en haut de l'accueil : au plus 3 amis
+ * et 3 groupes ({@link MAX_PINNED}), comptés chacun de son côté (épingler un
+ * groupe ne prend jamais la place d'un ami). L'épingle est rangée
  * sur le lien lui-même (l'amitié, l'adhésion au groupe) : elle disparaît avec
  * lui, sans jamais rien laisser derrière. Personne d'autre ne la voit.
  *
@@ -42,7 +50,7 @@ export class PinsService {
       throw new NotFoundException(FRIEND_NOT_FOUND);
     }
     if (friendship[field]) return false;
-    await this.assertRoomFor(userId);
+    await this.assertRoomForFriend(userId);
     return this.setFriendPin(userId, friendId, field, new Date());
   }
 
@@ -58,7 +66,7 @@ export class PinsService {
     });
     if (!member) throw new NotFoundException(GROUP_NOT_FOUND);
     if (member.pinnedAt) return false;
-    await this.assertRoomFor(userId);
+    await this.assertRoomForGroup(userId);
     return this.setGroupPin(userId, groupId, new Date());
   }
 
@@ -67,15 +75,12 @@ export class PinsService {
   }
 
   /**
-   * Il reste une place parmi ses épingles. Deux onglets qui épinglent au même
-   * instant pourraient la dépasser d'une : sans gravité, l'accueil les montre
-   * toutes, et désépingler reste possible.
+   * Il reste une place parmi ses amis épinglés. Deux onglets qui épinglent au
+   * même instant pourraient la dépasser d'une : sans gravité, l'accueil les
+   * montre tous, et désépingler reste possible.
    */
-  private async assertRoomFor(userId: string) {
-    const [groups, asA, asB] = await Promise.all([
-      this.prisma.groupMember.count({
-        where: { userId, pinnedAt: { not: null } },
-      }),
+  private async assertRoomForFriend(userId: string) {
+    const [asA, asB] = await Promise.all([
       this.prisma.friendship.count({
         where: { userAId: userId, userAPinnedAt: { not: null } },
       }),
@@ -83,9 +88,15 @@ export class PinsService {
         where: { userBId: userId, userBPinnedAt: { not: null } },
       }),
     ]);
-    if (groups + asA + asB >= MAX_PINNED_CONVERSATIONS) {
-      throw new BadRequestException(PIN_LIMIT_ERROR);
-    }
+    assertRoom('direct', asA + asB);
+  }
+
+  /** Il reste une place parmi ses groupes épinglés (même tolérance). */
+  private async assertRoomForGroup(userId: string) {
+    const pinned = await this.prisma.groupMember.count({
+      where: { userId, pinnedAt: { not: null } },
+    });
+    assertRoom('group', pinned);
   }
 
   /** Pose (ou retire, `null`) l'épingle d'un ami ; seulement si elle change. */
