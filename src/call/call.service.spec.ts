@@ -1,5 +1,5 @@
 import type { Conversation } from '../social/conversation-access.service';
-import { CallRoom } from './call.service';
+import { CallRoom, MUTED_ARRIVAL_FROM } from './call.service';
 
 const direct: Conversation = {
   key: 'direct:ana:bob',
@@ -117,6 +117,62 @@ describe('CallRoom', () => {
       room.endIfEmpty();
       room.join('p3', bob, audio);
       expect(room.get('p3')?.role).toBe('host');
+    });
+
+    describe('arrivée micro coupé', () => {
+      const people = ['ana', 'bob', 'cleo', 'dan', 'eve', 'fay'].map((id) => ({
+        id,
+        name: id,
+      }));
+      /** Fait entrer les `count` premiers, micro ouvert. */
+      const fill = (room: CallRoom, count: number) =>
+        people
+          .slice(0, count)
+          .map((user, index) => room.join(`p${index}`, user, audio));
+
+      it(`laisse le micro ouvert aux ${MUTED_ARRIVAL_FROM} premiers`, () => {
+        const room = new CallRoom(group);
+        const arrivals = fill(room, MUTED_ARRIVAL_FROM);
+        expect(arrivals.every((item) => !item.mutedOnArrival)).toBe(true);
+        expect(room.list().every((item) => item.audio)).toBe(true);
+      });
+
+      it('coupe le micro de qui arrive ensuite, sans le bloquer', () => {
+        const room = new CallRoom(group);
+        fill(room, MUTED_ARRIVAL_FROM);
+        const eve = people[MUTED_ARRIVAL_FROM];
+
+        const arrival = room.join('p-eve', eve, audio);
+        expect(arrival.mutedOnArrival).toBe(true);
+        expect(arrival.others).toHaveLength(MUTED_ARRIVAL_FROM);
+        expect(room.get('p-eve')).toMatchObject({
+          audio: false,
+          micLockedBy: null,
+        });
+
+        // Il l'ouvre quand il veut parler.
+        expect(room.setMedia('p-eve', audio)).toBe(true);
+        expect(room.get('p-eve')?.audio).toBe(true);
+      });
+
+      it('ne le dit pas à qui arrive déjà micro coupé, ni à qui rejoue son entrée', () => {
+        const room = new CallRoom(group);
+        fill(room, MUTED_ARRIVAL_FROM);
+        const eve = people[MUTED_ARRIVAL_FROM];
+
+        const silent = room.join('p-eve', eve, { audio: false, video: false });
+        expect(silent.mutedOnArrival).toBe(false);
+
+        room.setMedia('p-eve', audio);
+        expect(room.join('p-eve', eve, audio).mutedOnArrival).toBe(false);
+        expect(room.get('p-eve')?.audio).toBe(true);
+      });
+
+      it('ne s’applique pas entre amis', () => {
+        const room = new CallRoom(direct);
+        room.join('p1', ana, audio);
+        expect(room.join('p2', bob, audio).mutedOnArrival).toBe(false);
+      });
     });
   });
 });

@@ -11,8 +11,26 @@ export const MAX_GROUP_CALL_PARTICIPANTS = 8;
 /** Un membre qu'on vient de faire sonner ne resonne pas avant ce délai : pas de harcèlement. */
 export const RING_AGAIN_AFTER_MS = 30_000;
 
+/**
+ * À partir de ce nombre de personnes déjà dans un direct de groupe, qui
+ * arrive entre micro coupé : son arrivée n'interrompt personne, et il ouvre
+ * son micro quand il veut parler (pas de brouhaha).
+ */
+export const MUTED_ARRIVAL_FROM = 3;
+
 /** Un participant tel que la salle le garde : son rôle se déduit du groupe, à jour. */
 type StoredParticipant = Omit<CallParticipant, 'role' | 'micLockedBy'>;
+
+/** Une entrée dans le direct : à qui se connecter, et avec quel micro. */
+export interface CallArrival {
+  /** Ceux qui étaient déjà là. */
+  others: CallParticipant[];
+  /**
+   * Il entre micro coupé parce que le direct compte déjà du monde
+   * ({@link MUTED_ARRIVAL_FROM}) : il reste libre de l'ouvrir.
+   */
+  mutedOnArrival: boolean;
+}
 
 /** Ce que l'on retient d'un appel en cours, pour sa trace. */
 interface CallHistory {
@@ -132,10 +150,17 @@ export class CallRoom {
     return this.history.answeredAt ?? this.history.startedAt;
   }
 
-  /** Ajoute le participant ; retourne ceux qui étaient déjà là (à qui il se connecte). */
-  join(peerId: string, user: ChatUser, media: CallMedia): CallParticipant[] {
+  /** Ajoute le participant ; dit à qui il se connecte, et s'il entre micro coupé. */
+  join(peerId: string, user: ChatUser, media: CallMedia): CallArrival {
     const others = this.list().filter((item) => item.peerId !== peerId);
     const now = new Date().toISOString();
+    // Micro bloqué, ou pas son tour de parole : coupé de toute façon (et dit autrement).
+    const mayTalk = this.mayTalk(user.id);
+    const mutedOnArrival =
+      media.audio &&
+      mayTalk &&
+      !this.participants.has(peerId) &&
+      this.arrivesMuted(others.length);
 
     this.history ??= {
       startedAt: now,
@@ -153,11 +178,18 @@ export class CallRoom {
       peerId,
       user,
       ...media,
-      // Micro bloqué, ou pas son tour de parole : il entre micro coupé.
-      audio: media.audio && this.mayTalk(user.id),
+      audio: media.audio && mayTalk && !mutedOnArrival,
       joinedAt: this.participants.get(peerId)?.joinedAt ?? now,
     });
-    return others;
+    return { others, mutedOnArrival };
+  }
+
+  /**
+   * Entre-t-on micro coupé, avec `present` personnes déjà là ? En groupe, à
+   * partir de {@link MUTED_ARRIVAL_FROM} ; jamais entre amis.
+   */
+  private arrivesMuted(present: number): boolean {
+    return !this.isDirect && present >= MUTED_ARRIVAL_FROM;
   }
 
   /** `true` si le participant était dans l'appel. S'il avait la parole, elle passe au suivant. */

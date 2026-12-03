@@ -181,16 +181,19 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  /** Entre dans l'appel ; la réponse liste les participants à qui se connecter. */
+  /**
+   * Entre dans l'appel ; la réponse liste les participants à qui se
+   * connecter, et dit si l'on entre micro coupé (direct déjà bien rempli).
+   */
   join(room: CallRoom, peer: CallPeer, media: CallMedia): CallJoinAck {
     const error = joinError(room, peer);
     if (error) {
       this.callService.release(room.key);
       return { ok: false, error };
     }
-    const participants = room.join(peer.peerId, peer.user, media);
+    const { others, mutedOnArrival } = room.join(peer.peerId, peer.user, media);
     this.refresh(room);
-    return { ok: true, participants };
+    return { ok: true, participants: others, mutedOnArrival };
   }
 
   /**
