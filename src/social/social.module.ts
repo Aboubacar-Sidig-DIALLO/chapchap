@@ -14,6 +14,8 @@ import { GroupPhotosService } from './group-photos.service';
 import { GroupsController } from './groups.controller';
 import { GroupsService } from './groups.service';
 import { OngoingCallsService } from './ongoing-calls.service';
+import { PinsController } from './pins.controller';
+import { PinsService } from './pins.service';
 import { PresenceService } from './presence.service';
 import { ScheduledCallsService } from './scheduled-calls.service';
 import { SocialEvents } from './social-events.service';
@@ -33,8 +35,10 @@ import { SocialGateway } from './social.gateway';
     GroupInvitationsController,
     GroupJoinRequestsController,
     GroupPhotosController,
+    PinsController,
   ],
   providers: [
+    PinsService,
     AccountEventsListener,
     FriendsService,
     GroupsService,

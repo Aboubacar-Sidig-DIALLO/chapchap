@@ -57,9 +57,10 @@ const GROUP_INCLUDE = {
       canWrite: true,
       canSendVoice: true,
       canCall: true,
-      // Seule celle du lecteur est montrée (voir `toSummary`).
+      // Seules celles du lecteur sont montrées (voir `toSummary`).
       muted: true,
       mutedUntil: true,
+      pinnedAt: true,
       user: { select: PUBLIC_USER_SELECT },
     },
     orderBy: BY_SENIORITY,
@@ -939,6 +940,7 @@ export class GroupsService {
       permissions: groupPermissions(group),
       call: this.ongoingCalls.viewFor(groupKey(group.id), viewerId),
       mute: viewer ? toGroupMute(viewer) : null,
+      pinnedAt: viewer?.pinnedAt?.toISOString() ?? null,
     };
   }
 }

@@ -12,6 +12,7 @@ import {
 import { PrismaClientKnownRequestError } from '../generated/prisma/internal/prismaNamespace';
 import { directKey } from './conversation-access.service';
 import { OngoingCallsService } from './ongoing-calls.service';
+import { friendshipPinField } from './pins';
 import { PresenceService } from './presence.service';
 import { PUBLIC_USER_SELECT, SEARCH_MAX_RESULTS } from './social.constants';
 import { escapeLike, pairOf } from './social.utils';
@@ -146,6 +147,10 @@ export class FriendsService {
           },
           call: this.ongoingCalls.viewFor(directKey(userId, other.id), userId),
           blocking: blockingOf(other.id),
+          // Seule votre épingle : la sienne ne vous regarde pas.
+          pinnedAt:
+            friendship[friendshipPinField(userId, other.id)]?.toISOString() ??
+            null,
         });
       } else if (relation === 'incoming') overview.incoming.push(other);
       else overview.outgoing.push(other);

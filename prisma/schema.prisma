@@ -15,24 +15,24 @@ datasource db {
 
 /// Un compte : un nom (ou pseudo) et une adresse email unique.
 model User {
-  id               String    @id
+  id               String        @id
   name             String
-  email            String    @unique
-  emailVerified    Boolean   @default(false)
+  email            String        @unique
+  emailVerified    Boolean       @default(false)
   image            String?
   /// Dernière fois que l'utilisateur a quitté l'application (« hors ligne depuis… »), visible de ses amis.
   lastSeenAt       DateTime?
   /// Plugin Admin de Better Auth : `user` ou `admin` (accès à l'administration).
-  role             String?   @default("user")
+  role             String?       @default("user")
   /// Compte suspendu : plus aucune session ne peut s'ouvrir.
-  banned           Boolean?  @default(false)
+  banned           Boolean?      @default(false)
   banReason        String?
   /// Fin de la suspension ; `null` : définitive.
   banExpires       DateTime?
   /// Préférence (champ additionnel de Better Auth) : en mains libres, toucher l'orbe mène à la réécoute au lieu d'envoyer.
-  reviewBeforeSend Boolean   @default(false)
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  reviewBeforeSend Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
   sessions         Session[]
   accounts         Account[]
   passkeys         Passkey[]
@@ -182,16 +182,20 @@ enum FriendshipStatus {
 /// La paire est rangée dans l'ordre (userAId < userBId) : un seul lien possible par paire,
 /// garanti par la base, quel que soit celui qui a fait la demande.
 model Friendship {
-  id          String           @id @default(cuid())
-  userAId     String
-  userBId     String
+  id            String           @id @default(cuid())
+  userAId       String
+  userBId       String
   /// Auteur de la demande (userAId ou userBId).
-  requesterId String
-  status      FriendshipStatus @default(PENDING)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  userA       User             @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
-  userB       User             @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
+  requesterId   String
+  status        FriendshipStatus @default(PENDING)
+  /// Chacun épingle (ou non) l'autre en haut de son accueil, sans que l'autre le sache :
+  /// depuis cette date, ou `null`. Part avec l'amitié. Voir `src/social/pins.service.ts`.
+  userAPinnedAt DateTime?
+  userBPinnedAt DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  userA         User             @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB         User             @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
 
   @@unique([userAId, userBId])
   @@index([userBId])
@@ -289,6 +293,10 @@ model GroupMember {
   /// toujours si `null` ; échue, elle ne compte plus. Voir `src/social/group-mute.ts`.
   muted      Boolean   @default(false)
   mutedUntil DateTime?
+
+  /// Épinglé en haut de son accueil, depuis cette date (son choix à lui seul) ; `null` :
+  /// à sa place habituelle. Part avec l'adhésion. Voir `src/social/pins.service.ts`.
+  pinnedAt DateTime?
 
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)

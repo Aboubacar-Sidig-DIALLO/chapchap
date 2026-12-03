@@ -55,6 +55,8 @@ export interface Friend extends PublicUser {
    * restez amis, mais rien ne passe ; `null` sinon.
    */
   blocking: Blocking | null;
+  /** Épinglé en haut de votre accueil depuis (ISO 8601) ; `null` sinon. Lui n'en sait rien. */
+  pinnedAt: string | null;
 }
 
 /** Un utilisateur arrive ou quitte l'application. */
@@ -206,6 +208,8 @@ export interface GroupSummary {
   call: OngoingCall | null;
   /** Votre sourdine en cours ; `null` : vous êtes prévenu de tout. */
   mute: GroupMute | null;
+  /** Épinglé en haut de votre accueil depuis (ISO 8601) ; `null` sinon. */
+  pinnedAt: string | null;
 }
 
 /** Membre d'un groupe tel que le voit un invité : qui il rejoindrait. */
