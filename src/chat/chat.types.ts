@@ -357,3 +357,25 @@ export interface UnreadConversation {
   conversation: ConversationRef;
   messages: UnreadMessage[];
 }
+
+/**
+ * Un vocal qui attend d'être écouté, pour la file d'écoute de l'accueil
+ * (« Écouter les 7 vocaux en attente ») — à garder synchronisé avec le front
+ * (`chat-nextjs/src/features/listen-queue/types.ts`).
+ */
+export interface UnheardVoice {
+  /** L'ami qui l'a envoyé, ou le groupe. */
+  conversation: ConversationRef;
+  /** Le nom du groupe (« Rando ») ; `null` entre amis. */
+  groupName: string | null;
+  messageId: string;
+  author: ChatUser;
+  /** Le fichier audio, sa durée et sa forme d'onde. */
+  voice: Attachment & { voice: VoiceMetadata };
+  /** Date ISO 8601 de l'envoi. */
+  createdAt: string;
+  /** Marqué important : il passe en tête de la file. */
+  important?: true;
+  /** Jusqu'où il a déjà été écouté (0 à 99), pour reprendre là. */
+  listenedPercent: number;
+}

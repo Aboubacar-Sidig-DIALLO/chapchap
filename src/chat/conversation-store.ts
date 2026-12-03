@@ -211,21 +211,74 @@ export class ConversationStore {
    * déjà vus (l'heure ne repart jamais de zéro) ni sur les siens.
    */
   markSeen(userId: string, upToSeq: number, now = Date.now()) {
-    const endsAt = new Date(now + MESSAGE_TTL_MS).toISOString();
     const changes: CountdownChange[] = [];
-
     for (const message of this.messages) {
       if (message.seq > upToSeq) break;
-      const { waitingFor, endsAt: ends } = message.countdown;
-      if (!waitingFor.includes(userId)) continue;
-
-      message.countdown = {
-        waitingFor: waitingFor.filter((id) => id !== userId),
-        endsAt: { ...ends, [userId]: endsAt },
-      };
-      changes.push(this.settleExpiry(message, now));
+      const change = this.startCountdown(message, userId, now);
+      if (change) changes.push(change);
     }
     return changes;
+  }
+
+  /**
+   * `user` a vu ce seul message, sans ouvrir la conversation (un vocal écouté
+   * depuis l'accueil) : son heure commence, pour lui. Les autres messages
+   * l'attendent toujours.
+   */
+  markMessageSeen(
+    userId: string,
+    messageId: string,
+    now = Date.now(),
+  ): CountdownChange[] {
+    const message = this.find(messageId);
+    const change = message && this.startCountdown(message, userId, now);
+    return change ? [change] : [];
+  }
+
+  /** L'heure de `userId` démarre pour ce message, s'il l'attendait encore. */
+  private startCountdown(
+    message: ChatMessage,
+    userId: string,
+    now: number,
+  ): CountdownChange | null {
+    const { waitingFor, endsAt } = message.countdown;
+    if (!waitingFor.includes(userId)) return null;
+
+    message.countdown = {
+      waitingFor: waitingFor.filter((id) => id !== userId),
+      endsAt: {
+        ...endsAt,
+        [userId]: new Date(now + MESSAGE_TTL_MS).toISOString(),
+      },
+    };
+    return this.settleExpiry(message, now);
+  }
+
+  /**
+   * Les vocaux que `userId` n'a pas encore écoutés jusqu'au bout, du plus
+   * ancien au plus récent : ceux qui lui ont été envoyés (destinataire à
+   * l'envoi), encore là pour lui, ni supprimés, ni à vue unique (ils
+   * s'ouvrent à part), ni scellés (à écouter ensemble, pas encore lancés).
+   */
+  unheardVoicesBy(userId: string, now = Date.now()): ChatMessage[] {
+    return this.historyFor(userId, now).filter(
+      ({
+        author,
+        attachments,
+        countdown,
+        listenedBy,
+        deletedBy,
+        viewOnce,
+        expiresAt,
+      }) =>
+        !deletedBy &&
+        !viewOnce &&
+        author.id !== userId &&
+        Date.parse(expiresAt) > now &&
+        (countdown.waitingFor.includes(userId) || userId in countdown.endsAt) &&
+        attachments.some((attachment) => attachment.voice) &&
+        !listenedBy.some((listener) => listener.id === userId),
+    );
   }
 
   /**

@@ -8,7 +8,7 @@ import {
   directKeyMembers,
 } from '../social/conversation-access.service';
 import { CLEANUP_INTERVAL_MS } from './chat.constants';
-import type { ChatUser, UnreadConversation } from './chat.types';
+import type { ChatMessage, ChatUser, UnreadConversation } from './chat.types';
 import { isMentioned } from './mentions';
 import { ConversationStore } from './conversation-store';
 
@@ -91,6 +91,24 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return unread;
+  }
+
+  /**
+   * Les vocaux que `userId` n'a pas encore écoutés, par conversation (vue
+   * par lui), dans les conversations où il en a. L'accès à chacune reste à
+   * vérifier (amitié ou appartenance au groupe, aujourd'hui).
+   */
+  unheardVoicesFor(userId: string, now = Date.now()) {
+    const found: { conversation: ConversationRef; messages: ChatMessage[] }[] =
+      [];
+    for (const [key, store] of this.stores) {
+      const messages = store.unheardVoicesBy(userId, now);
+      const conversation = refFor(key, userId);
+      if (messages.length > 0 && conversation) {
+        found.push({ conversation, messages });
+      }
+    }
+    return found;
   }
 
   /** Efface tous les messages d'une conversation (ex. amitié rompue). */

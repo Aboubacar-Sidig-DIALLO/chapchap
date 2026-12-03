@@ -582,6 +582,48 @@ export class ChatGateway
   }
 
   /**
+   * Un vocal écouté depuis l'accueil (file d'écoute), sans connexion à la
+   * conversation (accès déjà vérifié) : sa progression, puis, entendu
+   * jusqu'au bout, « écouté » et « vu » — pour ce seul message —, comme dans
+   * la conversation. Ceux qui l'ont ouverte le voient aussitôt, et l'accueil
+   * de l'auditeur ne le compte plus parmi ses non-lus.
+   * `false` si ce vocal n'est plus à écouter (disparu, supprimé…).
+   */
+  recordListen(
+    conversation: Conversation,
+    user: ChatUser,
+    messageId: string,
+    percent: number,
+  ): boolean {
+    const store = this.chatService.find(conversation.key);
+    const message = store?.find(messageId);
+    if (!store || !message || !store.canListen(messageId, user)) return false;
+
+    if (store.updateListenProgress(messageId, user, percent)) {
+      this.server
+        .to(conversation.key)
+        .emit('voice:progress', { messageId, user, percent });
+    }
+    if (percent < 100) return true;
+
+    if (store.markListened(messageId, user)) {
+      this.server
+        .to(conversation.key)
+        .emit('voice:listened', { messageId, user });
+    }
+    const changes = store.markMessageSeen(user.id, messageId);
+    this.applyCountdowns(conversation.key, changes);
+    const target = targetForOthers(conversation, message.author.id);
+    if (changes.length > 0 && target) {
+      this.socialGateway.notifyMessageRemoved([user.id], {
+        conversation: target,
+        messageId,
+      });
+    }
+    return true;
+  }
+
+  /**
    * Le participant écoute un vocal en ce moment (`messageId`) ou s'arrête (`null`).
    * Éphémère, comme `activity` : rien n'est stocké, la déconnexion y met fin.
    */
