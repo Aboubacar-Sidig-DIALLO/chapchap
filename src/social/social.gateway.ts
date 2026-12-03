@@ -181,6 +181,10 @@ export class SocialGateway
           )
         : [],
     );
+    // Appel éclair : sa durée sonne avec lui (« 10 min »), on sait que ce sera bref.
+    const flashMs = startedBy
+      ? (call?.view(startedBy.id).flash?.durationMs ?? null)
+      : null;
     for (const userId of memberIds) {
       const target = targetFor(conversation, userId);
       if (!target) continue;
@@ -190,7 +194,11 @@ export class SocialGateway
         call: call?.view(userId) ?? null,
       });
       if (startedBy && startedBy.id !== userId && !mutedIds.has(userId)) {
-        this.ring(conversation, [userId], { by: startedBy, reason: 'started' });
+        this.ring(conversation, [userId], {
+          by: startedBy,
+          reason: 'started',
+          flashMs,
+        });
       }
     }
   }

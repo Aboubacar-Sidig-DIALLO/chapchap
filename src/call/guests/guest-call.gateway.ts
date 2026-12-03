@@ -97,6 +97,7 @@ export class GuestCallGateway
       this.coordinator.participants(conversationKey),
     );
     client.emit('call:floor', this.coordinator.floor(conversationKey));
+    client.emit('call:flash', this.coordinator.flash(conversationKey));
   }
 
   handleDisconnect(client: GuestSocket) {

@@ -27,6 +27,7 @@ function setup() {
   const transport = {
     participants: jest.fn(),
     floor: jest.fn(),
+    flash: jest.fn(),
     floorRevoked: jest.fn(),
     signal: jest.fn(),
     reaction: jest.fn(),

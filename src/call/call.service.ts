@@ -2,7 +2,12 @@ import { Injectable } from '@nestjs/common';
 import type { ChatUser } from '../chat/chat.types';
 import type { Conversation } from '../social/conversation-access.service';
 import { type CallRole, callAuthority } from '../social/group-rights';
-import type { CallMedia, CallParticipant, CallSummary } from './call.types';
+import type {
+  CallFlash,
+  CallMedia,
+  CallParticipant,
+  CallSummary,
+} from './call.types';
 import { type CallFloor, SpeakingFloor } from './speaking-floor';
 
 /** Au-delà, la connexion en maillage (chacun envoie à chacun) sature les réseaux mobiles. */
@@ -43,6 +48,10 @@ interface CallHistory {
   users: Map<string, ChatUser>;
   hadVideo: boolean;
   declined: boolean;
+  /** Appel éclair : sa durée, choisie par celui qui l'a lancé ; `null` sinon. */
+  flashMs: number | null;
+  /** Le minuteur de l'appel éclair est arrivé au bout. */
+  ranOut: boolean;
 }
 
 /**
@@ -150,8 +159,38 @@ export class CallRoom {
     return this.history.answeredAt ?? this.history.startedAt;
   }
 
-  /** Ajoute le participant ; dit à qui il se connecte, et s'il entre micro coupé. */
-  join(peerId: string, user: ChatUser, media: CallMedia): CallArrival {
+  /**
+   * Appel éclair : sa durée, et l'heure de fin une fois l'appel commencé
+   * (entre amis, à la réponse) ; `null` pour un appel ordinaire.
+   */
+  flash(): CallFlash | null {
+    const durationMs = this.history?.flashMs;
+    if (!durationMs) return null;
+    const startedAt = this.isRinging() ? null : this.startedAt();
+    return {
+      durationMs,
+      endsAt: startedAt
+        ? new Date(Date.parse(startedAt) + durationMs).toISOString()
+        : null,
+    };
+  }
+
+  /** Le minuteur de l'appel éclair est arrivé au bout (noté dans la trace). */
+  markRanOut() {
+    if (this.history) this.history.ranOut = true;
+  }
+
+  /**
+   * Ajoute le participant ; dit à qui il se connecte, et s'il entre micro
+   * coupé. `flashMs` ne compte que pour celui qui lance l'appel : c'est lui
+   * qui en choisit la durée.
+   */
+  join(
+    peerId: string,
+    user: ChatUser,
+    media: CallMedia,
+    flashMs: number | null = null,
+  ): CallArrival {
     const others = this.list().filter((item) => item.peerId !== peerId);
     const now = new Date().toISOString();
     // Micro bloqué, ou pas son tour de parole : coupé de toute façon (et dit autrement).
@@ -169,6 +208,8 @@ export class CallRoom {
       users: new Map(),
       hadVideo: false,
       declined: false,
+      flashMs,
+      ranOut: false,
     };
     if (!this.history.users.has(user.id)) this.history.users.set(user.id, user);
     if (media.video) this.history.hadVideo = true;
@@ -380,7 +421,15 @@ export class CallRoom {
   endIfEmpty(): CallSummary | null {
     if (!this.isEmpty() || !this.history) return null;
 
-    const { startedAt, answeredAt, users, hadVideo, declined } = this.history;
+    const {
+      startedAt,
+      answeredAt,
+      users,
+      hadVideo,
+      declined,
+      flashMs,
+      ranOut,
+    } = this.history;
     this.history = null;
     // Un nouvel appel repart de zéro : chacun peut y entrer.
     this.removedBy.clear();
@@ -397,6 +446,7 @@ export class CallRoom {
       participants: [...users.values()],
       hadVideo,
       declined,
+      flash: flashMs ? { durationMs: flashMs, ranOut } : null,
     };
   }
 }

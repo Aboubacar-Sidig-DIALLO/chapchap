@@ -84,6 +84,7 @@ export class OngoingCallsService {
     participants: { id: string; name: string }[],
     startedAt: string | null,
     removedBy: ReadonlyMap<string, { id: string; name: string }> = new Map(),
+    flash: OngoingCall['flash'] = null,
   ) {
     const previous = this.calls.get(conversation.key);
     const users = uniqueById(participants).map(toPublicUser);
@@ -101,12 +102,18 @@ export class OngoingCallsService {
     if (
       previous &&
       sameUsers(previous.participants, users) &&
-      sameKeys(previous.removals, removals)
+      sameKeys(previous.removals, removals) &&
+      previous.flash?.endsAt === flash?.endsAt
     ) {
       return;
     }
 
-    const call: StoredCall = { startedAt, participants: users, removals };
+    const call: StoredCall = {
+      startedAt,
+      participants: users,
+      removals,
+      flash,
+    };
     this.calls.set(conversation.key, call);
     this.changes$.next({
       conversation,
@@ -117,10 +124,15 @@ export class OngoingCallsService {
 }
 
 function toView(
-  { startedAt, participants, removals }: StoredCall,
+  { startedAt, participants, removals, flash }: StoredCall,
   userId: string,
 ): OngoingCall {
-  return { startedAt, participants, removedBy: removals.get(userId) ?? null };
+  return {
+    startedAt,
+    participants,
+    removedBy: removals.get(userId) ?? null,
+    flash,
+  };
 }
 
 function uniqueById<T extends { id: string }>(items: T[]): T[] {

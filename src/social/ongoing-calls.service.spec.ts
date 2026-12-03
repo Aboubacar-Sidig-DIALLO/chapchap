@@ -36,6 +36,7 @@ describe('OngoingCallsService', () => {
       startedAt: START,
       participants: [{ id: 'ana', name: 'Ana', image: null }],
       removedBy: null,
+      flash: null,
     });
     expect(updates).toHaveLength(1);
     expect(updates[0].startedBy?.id).toBe('ana');

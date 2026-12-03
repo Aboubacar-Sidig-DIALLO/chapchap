@@ -43,6 +43,11 @@ export interface OngoingCall {
    * y rajoute pas. `null` : rien ne vous en empêche.
    */
   removedBy: PublicUser | null;
+  /**
+   * Appel éclair : sa durée et sa fin (`null` tant qu'il sonne), pour le dire
+   * avant même de répondre ; `null` pour un appel ordinaire.
+   */
+  flash: { durationMs: number; endsAt: string | null } | null;
 }
 
 /** Un ami, avec sa présence (visible de ses seuls amis). */
@@ -362,6 +367,8 @@ export interface CallInvite {
   reason: 'started' | 'invited' | 'scheduled';
   /** Appel prévu : son sujet, s'il en a un (« Point de la semaine »). */
   title?: string | null;
+  /** Appel éclair : sa durée (ms), pour le dire dès la sonnerie ; absente sinon. */
+  flashMs?: number | null;
 }
 
 export interface CallChange {

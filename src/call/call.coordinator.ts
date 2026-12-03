@@ -20,6 +20,7 @@ import {
 } from './call.service';
 import type { CallFloor, SpeakingFloor } from './speaking-floor';
 import type {
+  CallFlash,
   CallJoinAck,
   CallMedia,
   CallParticipant,
@@ -66,6 +67,11 @@ export function parseMedia(value: unknown): CallMedia {
 export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   /** Appels entre amis qui sonnent, par conversation. */
   private readonly ringTimers = new Map<string, NodeJS.Timeout>();
+  /** Appels éclair en cours : leur fin programmée, par conversation. */
+  private readonly flashTimers = new Map<
+    string,
+    { endsAt: string; timer: NodeJS.Timeout }
+  >();
   private subscription?: Subscription;
   /** Un appel vient de prendre fin (clé de sa conversation). */
   readonly ended$ = new Subject<string>();
@@ -87,12 +93,18 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     this.subscription?.unsubscribe();
     this.ringTimers.forEach((timer) => clearTimeout(timer));
+    this.flashTimers.forEach(({ timer }) => clearTimeout(timer));
     this.ended$.complete();
   }
 
   /** Participants de l'appel en cours dans la conversation `key` (aucun s'il n'y en a pas). */
   participants(key: string): CallParticipant[] {
     return this.callService.find(key)?.list() ?? [];
+  }
+
+  /** L'appel éclair en cours dans la conversation `key` ; `null` : appel ordinaire, ou aucun. */
+  flash(key: string): CallFlash | null {
+    return this.callService.find(key)?.flash() ?? null;
   }
 
   /** Le tour de parole de l'appel en cours dans la conversation `key` ; `null` sans lui. */
@@ -184,14 +196,26 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   /**
    * Entre dans l'appel ; la réponse liste les participants à qui se
    * connecter, et dit si l'on entre micro coupé (direct déjà bien rempli).
+   * `flashMs` : qui lance l'appel en fait un appel éclair de cette durée
+   * (sans effet pour qui rejoint un appel déjà en cours).
    */
-  join(room: CallRoom, peer: CallPeer, media: CallMedia): CallJoinAck {
+  join(
+    room: CallRoom,
+    peer: CallPeer,
+    media: CallMedia,
+    flashMs: number | null = null,
+  ): CallJoinAck {
     const error = joinError(room, peer);
     if (error) {
       this.callService.release(room.key);
       return { ok: false, error };
     }
-    const { others, mutedOnArrival } = room.join(peer.peerId, peer.user, media);
+    const { others, mutedOnArrival } = room.join(
+      peer.peerId,
+      peer.user,
+      media,
+      flashMs,
+    );
     this.refresh(room);
     return { ok: true, participants: others, mutedOnArrival };
   }
@@ -330,6 +354,7 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
    */
   private refresh(room: CallRoom) {
     this.updateRinging(room);
+    this.updateFlashTimer(room);
     this.broadcastParticipants(room);
 
     const summary = room.endIfEmpty();
@@ -356,6 +381,37 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     }, RING_TIMEOUT_MS);
     ringTimer.unref();
     this.ringTimers.set(room.key, ringTimer);
+  }
+
+  /**
+   * Appel éclair : programme sa fin dès qu'elle est connue (entre amis, à la
+   * réponse), et l'oublie quand l'appel se termine avant. Le serveur fait
+   * foi : à l'heure dite, l'appel prend fin pour tous, quoi que montrent les
+   * appareils.
+   */
+  private updateFlashTimer(room: CallRoom) {
+    const endsAt = room.isEmpty() ? null : (room.flash()?.endsAt ?? null);
+    const scheduled = this.flashTimers.get(room.key);
+    if (scheduled?.endsAt === endsAt) return;
+
+    if (scheduled) {
+      clearTimeout(scheduled.timer);
+      this.flashTimers.delete(room.key);
+    }
+    if (!endsAt) return;
+
+    const timer = setTimeout(
+      () => {
+        this.flashTimers.delete(room.key);
+        // Toujours le même appel (pas un suivant, lancé entre-temps) : il s'arrête.
+        if (room.flash()?.endsAt !== endsAt) return;
+        room.markRanOut();
+        this.end(room);
+      },
+      Math.max(0, Date.parse(endsAt) - Date.now()),
+    );
+    timer.unref();
+    this.flashTimers.set(room.key, { endsAt, timer });
   }
 
   /**
@@ -387,13 +443,16 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
    */
   private broadcastParticipants(room: CallRoom) {
     const participants = room.list();
+    const flash = room.flash();
     this.transport.participants(room.key, participants);
     this.transport.floor(room.key, room.floorState());
+    this.transport.flash(room.key, flash);
     this.ongoingCalls.update(
       room.conversation,
       participants.map((participant) => participant.user),
       room.startedAt(),
       room.removals(),
+      flash,
     );
   }
 }

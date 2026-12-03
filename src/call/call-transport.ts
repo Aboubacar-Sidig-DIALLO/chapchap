@@ -3,6 +3,7 @@ import type { Namespace, Server } from 'socket.io';
 import type { ChatMessage, SocketData } from '../chat/chat.types';
 import type { CallFloor } from './speaking-floor';
 import type {
+  CallFlash,
   CallModeration,
   CallParticipant,
   CallReaction,
@@ -49,6 +50,12 @@ export class CallTransport {
   floor(key: string, floor: CallFloor | null) {
     this.members?.to(key).emit('call:floor', floor);
     this.guests?.to(key).emit('call:floor', floor);
+  }
+
+  /** L'appel éclair à jour (heure de fin), pour tous ceux qui suivent l'appel `key`. */
+  flash(key: string, flash: CallFlash | null) {
+    this.members?.to(key).emit('call:flash', flash);
+    this.guests?.to(key).emit('call:flash', flash);
   }
 
   /** Le propriétaire ou un administrateur a retiré la parole à ce participant. */

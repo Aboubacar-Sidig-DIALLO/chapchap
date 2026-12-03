@@ -32,6 +32,19 @@ export interface CallParticipant extends CallMedia {
   joinedAt: string;
 }
 
+/**
+ * Appel éclair : sa durée, choisie avant de le lancer, et l'heure à laquelle
+ * il se terminera tout seul.
+ */
+export interface CallFlash {
+  durationMs: number;
+  /**
+   * Date ISO 8601 de fin ; `null` tant que l'appel sonne (entre amis, le
+   * minuteur part de la réponse).
+   */
+  endsAt: string | null;
+}
+
 /** Trace d'un appel terminé, déposée dans la conversation. */
 export interface CallSummary {
   /** Dates ISO 8601. */
@@ -48,6 +61,11 @@ export interface CallSummary {
   hadVideo: boolean;
   /** Entre amis : l'appel a été refusé par celui qu'on appelait. */
   declined: boolean;
+  /**
+   * Appel éclair : sa durée prévue, et s'il est allé jusqu'au bout du
+   * minuteur (`ranOut`) ; `null` pour un appel ordinaire.
+   */
+  flash: { durationMs: number; ranOut: boolean } | null;
 }
 
 /** Message WebRTC (offre, réponse, candidat ICE) relayé tel quel entre deux participants. */
@@ -106,6 +124,11 @@ export interface CallServerEvents {
   'call:floor': (floor: CallFloor | null) => void;
   /** `by` (propriétaire ou administrateur) vous a retiré la parole : elle passe à un autre. */
   'call:floor-revoked': (event: CallModeration) => void;
+  /**
+   * L'appel éclair en cours (durée, heure de fin), à la connexion puis à
+   * chaque changement ; `null` : appel ordinaire, ou pas d'appel.
+   */
+  'call:flash': (flash: CallFlash | null) => void;
 }
 
 /** Qui, parmi le propriétaire et les administrateurs, a agi sur vous pendant l'appel. */

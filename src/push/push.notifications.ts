@@ -152,23 +152,36 @@ const GROUP_CALL_BODIES: Record<
       : `C'est l'heure de l'appel prévu par ${name} · touchez pour rejoindre`,
 };
 
+/** « 10 min », « 1 h » : la durée d'un appel éclair. */
+function flashDuration(flashMs: number) {
+  const minutes = Math.round(flashMs / 60_000);
+  return minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`;
+}
+
 export function callNotification(
   target: ConversationTarget,
-  { by, reason, title = null }: Omit<CallInvite, 'conversation'>,
+  {
+    by,
+    reason,
+    title = null,
+    flashMs = null,
+  }: Omit<CallInvite, 'conversation'>,
   createdAt: string,
 ): PushNotification {
   const { key, url } = conversationOf(target);
+  // Appel éclair : on le dit d'emblée, c'est ce qui rend facile de répondre.
+  const flash = flashMs ? `⚡ Appel éclair · ${flashDuration(flashMs)} · ` : '';
   return {
     tag: `call:${key}`,
     kind: 'call',
     ...(target.type === 'group'
       ? {
           title: target.groupName,
-          body: GROUP_CALL_BODIES[reason](by.name, title),
+          body: flash + GROUP_CALL_BODIES[reason](by.name, title),
         }
       : {
           title: `${by.name} vous appelle`,
-          body: 'Touchez pour répondre',
+          body: `${flash}Touchez pour répondre`,
         }),
     url: FRONT_ROUTES.joinCall(url),
     createdAt,

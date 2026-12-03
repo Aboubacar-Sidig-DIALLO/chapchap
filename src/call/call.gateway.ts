@@ -34,6 +34,12 @@ import { CallTransport } from './call-transport';
 import { CallCoordinator, type CallPeer, parseMedia } from './call.coordinator';
 import { type CallRoom, CallService } from './call.service';
 import type { CallJoinAck, CallParticipant, CallRingAck } from './call.types';
+import {
+  FLASH_CALL_MAX_MINUTES,
+  FLASH_CALL_MIN_MINUTES,
+  flashMinutesOf,
+  parseFlashMinutes,
+} from './flash-call';
 import { CallGuestsService } from './guests/call-guests.service';
 
 type CallServer = Server<
@@ -156,6 +162,7 @@ export class CallGateway
       this.coordinator.participants(conversation.key),
     );
     client.emit('call:floor', this.coordinator.floor(conversation.key));
+    client.emit('call:flash', this.coordinator.flash(conversation.key));
     const removedBy = this.callService
       .find(conversation.key)
       ?.removerOf(user.id);
@@ -167,17 +174,33 @@ export class CallGateway
     if (conversation) this.coordinator.leave(conversation.key, client.id);
   }
 
-  /** Lance l'appel ou y entre ; la réponse liste les participants à qui se connecter. */
+  /**
+   * Lance l'appel ou y entre ; la réponse liste les participants à qui se
+   * connecter. `flashMinutes` (de 1 à 60) : qui lance l'appel en fait un
+   * appel éclair, qui se terminera tout seul.
+   */
   @SubscribeMessage('call:join')
   async handleJoin(
     @ConnectedSocket() client: CallSocket,
-    @MessageBody() media: unknown,
+    @MessageBody() payload: unknown,
   ): Promise<CallJoinAck> {
+    const flashMs = parseFlashMinutes(flashMinutesOf(payload));
+    if (flashMs === 'invalid') {
+      return {
+        ok: false,
+        error: `Un appel éclair dure de ${FLASH_CALL_MIN_MINUTES} à ${FLASH_CALL_MAX_MINUTES} minutes`,
+      };
+    }
     const startError = await this.startError(client);
     if (startError) return { ok: false, error: startError };
 
     const room = this.callService.room(client.data.conversation);
-    return this.coordinator.join(room, peerOf(client), parseMedia(media));
+    return this.coordinator.join(
+      room,
+      peerOf(client),
+      parseMedia(payload),
+      flashMs,
+    );
   }
 
   /** Raccroche (entre amis, l'appel prend fin pour les deux) ou quitte le direct. */
