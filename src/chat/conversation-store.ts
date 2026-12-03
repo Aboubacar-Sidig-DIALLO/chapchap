@@ -12,6 +12,13 @@ import type {
 } from './chat.types';
 import { applyReaction, canReact, withoutMoments } from './reactions';
 import { isMomentOf, voiceDurationOf } from './replies';
+import {
+  hasAnswered,
+  roundTableFor,
+  type RoundTableReply,
+  type RoundTableRequest,
+  toAnswer,
+} from './round-table';
 import { toViewOnceItem } from './view-once';
 
 const HISTORY_LIMIT = 200;
@@ -48,6 +55,7 @@ export type NewMessage = Omit<
   | 'reactions'
   | 'viewOnce'
   | 'premiere'
+  | 'roundTable'
 >;
 
 /** Ce que le serveur garde pour lui d'un message à vue unique. */
@@ -81,7 +89,13 @@ interface NewMessageOptions {
    * son auteur le lance pour tous (`releasePremiere`).
    */
   together?: boolean;
+  /** Tour de table : le vocal est une question posée au groupe, à laquelle chacun répond. */
+  roundTable?: RoundTableRequest | null;
 }
+
+/** Une réponse à un tour de table, refusée (avec la raison) ou enregistrée. */
+export type RoundTableAnswering =
+  { ok: true; message: ChatMessage } | { ok: false; error: string };
 
 /** Résultat de l'ouverture d'un message à vue unique. */
 export type ViewOnceOpening =
@@ -104,6 +118,14 @@ export class ConversationStore {
   private readonly viewOnceSecrets = new Map<string, ViewOnceSecret>();
   /** Fichier des vocaux à écouter ensemble, pas encore lancés, par id de message. */
   private readonly premiereSecrets = new Map<string, Attachment[]>();
+  /**
+   * Contenu des réponses aux tours de table (vocal ou texte), par id de
+   * message puis par auteur : jamais diffusé tel quel (voir `viewFor`).
+   */
+  private readonly roundTableReplies = new Map<
+    string,
+    Map<string, RoundTableReply>
+  >();
   private readonly receipts = new Map<string, ReadReceipt>();
   private lastSeq = 0;
 
@@ -111,12 +133,68 @@ export class ConversationStore {
     return [...this.messages];
   }
 
-  /** L'historique tel que le voit `viewerId` : sans les messages dont son heure est passée. */
+  /**
+   * L'historique tel que le voit `viewerId` : sans les messages dont son
+   * heure est passée, et les réponses des tours de table auxquels il a répondu.
+   */
   historyFor(viewerId: string, now = Date.now()): ChatMessage[] {
-    return this.messages.filter((message) => {
-      const endsAt = message.countdown.endsAt[viewerId];
-      return endsAt === undefined || Date.parse(endsAt) > now;
-    });
+    return this.messages
+      .filter((message) => {
+        const endsAt = message.countdown.endsAt[viewerId];
+        return endsAt === undefined || Date.parse(endsAt) > now;
+      })
+      .map((message) => this.viewFor(message, viewerId));
+  }
+
+  /**
+   * Le message tel que le voit `viewerId`. Un tour de table ne lui livre le
+   * vocal des réponses qu'une fois qu'il a répondu lui-même ; le reste est
+   * le même pour tous.
+   */
+  viewFor(message: ChatMessage, viewerId: string): ChatMessage {
+    if (!message.roundTable) return message;
+    return {
+      ...message,
+      roundTable: roundTableFor(
+        message.roundTable,
+        viewerId,
+        this.roundTableReplies.get(message.id),
+      ),
+    };
+  }
+
+  /**
+   * `user` répond au tour de table, d'un vocal ou par écrit (`reply`), une
+   * fois. Il découvre alors les réponses des autres (voir `viewFor`).
+   */
+  answerRoundTable(
+    messageId: string,
+    user: ChatUser,
+    reply: RoundTableReply,
+    now = Date.now(),
+  ): RoundTableAnswering {
+    const message = this.find(messageId);
+    const roundTable = message?.roundTable;
+    if (!message || !roundTable || message.deletedBy) {
+      return { ok: false, error: 'Ce tour de table est terminé' };
+    }
+    const endsAt = message.countdown.endsAt[user.id];
+    if (
+      Date.parse(message.expiresAt) <= now ||
+      (endsAt !== undefined && Date.parse(endsAt) <= now)
+    ) {
+      return { ok: false, error: 'Ce tour de table est terminé' };
+    }
+    if (hasAnswered(roundTable, user.id)) {
+      return { ok: false, error: 'Vous avez déjà répondu' };
+    }
+    roundTable.answers.push(toAnswer(user, reply, new Date(now).toISOString()));
+    const replies =
+      this.roundTableReplies.get(messageId) ??
+      new Map<string, RoundTableReply>();
+    replies.set(user.id, reply);
+    this.roundTableReplies.set(messageId, replies);
+    return { ok: true, message };
   }
 
   /**
@@ -158,7 +236,12 @@ export class ConversationStore {
    */
   addMessage(
     input: NewMessage,
-    { recipientIds, viewOnce = false, together = false }: NewMessageOptions,
+    {
+      recipientIds,
+      viewOnce = false,
+      together = false,
+      roundTable = null,
+    }: NewMessageOptions,
   ): { message: ChatMessage; isNew: boolean } {
     const existing = this.find(input.id);
     if (existing) return { message: existing, isNew: false };
@@ -180,6 +263,9 @@ export class ConversationStore {
         },
       }),
       ...(together && premiereOf(input.attachments)),
+      ...(roundTable && {
+        roundTable: { question: roundTable.question, answers: [] },
+      }),
       seq: ++this.lastSeq,
       expiresAt: new Date(
         Date.parse(input.createdAt) + lifetimeMs,
@@ -382,19 +468,27 @@ export class ConversationStore {
     return { ok: true, message, attachments };
   }
 
-  /** Ses pièces jointes, y compris celles gardées ici (vue unique, vocal pas encore lancé). */
+  /**
+   * Ses pièces jointes, y compris celles gardées ici (vue unique, vocal pas
+   * encore lancé, réponses d'un tour de table) : elles vivent et
+   * disparaissent avec lui.
+   */
   private attachmentsOf(message: ChatMessage): Attachment[] {
-    return (
+    const own =
       this.viewOnceSecrets.get(message.id)?.attachments ??
       this.premiereSecrets.get(message.id) ??
-      message.attachments
-    );
+      message.attachments;
+    const answerVoices = [
+      ...(this.roundTableReplies.get(message.id)?.values() ?? []),
+    ].flatMap((reply) => ('voice' in reply ? [reply.voice] : []));
+    return [...own, ...answerVoices];
   }
 
   /** Le message n'est plus : ce qu'on gardait pour lui non plus. */
   private forgetSecrets(messageId: string) {
     this.viewOnceSecrets.delete(messageId);
     this.premiereSecrets.delete(messageId);
+    this.roundTableReplies.delete(messageId);
   }
 
   /**
@@ -476,6 +570,9 @@ export class ConversationStore {
     if (message.viewOnce) {
       return { ok: false, error: 'Un message à vue unique ne se modifie pas' };
     }
+    if (message.roundTable) {
+      return { ok: false, error: 'Un tour de table ne se modifie pas' };
+    }
     if (content === message.content)
       return { ok: true, message, changed: false };
     if (!content && message.attachments.length === 0) {
@@ -521,6 +618,10 @@ export class ConversationStore {
     const found = this.findChangeable(messageId, author);
     if (!found.ok) return found;
     const { message } = found;
+    // Sa question, c'est son vocal : on retire le tour de table entier, ou rien.
+    if (message.roundTable) {
+      return { ok: false, error: 'Retirez plutôt le tour de table entier' };
+    }
 
     const attachment = message.attachments.find(
       (item) => item.id === attachmentId,
@@ -566,6 +667,7 @@ export class ConversationStore {
     const isPlainVoice =
       !message.viewOnce &&
       !message.premiere &&
+      !message.roundTable &&
       !message.content &&
       message.attachments.length === 1;
     if (!isPlainVoice || !previous.voice || !voice.voice) {
@@ -645,6 +747,7 @@ export class ConversationStore {
       listenProgress: [],
       viewOnce: undefined,
       premiere: undefined,
+      roundTable: undefined,
       deletedBy: by,
     } satisfies Partial<ChatMessage>);
     return { author, attachments };

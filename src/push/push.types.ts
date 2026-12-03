@@ -25,6 +25,8 @@ export type MessagePreview =
   | { type: 'voice'; durationMs: number; important?: boolean }
   /** Vocal à écouter ensemble, pas encore lancé. */
   | { type: 'premiere'; durationMs: number }
+  /** Tour de table : une question posée au groupe (jamais son texte). */
+  | { type: 'round-table' }
   | { type: 'photo'; count: number }
   | { type: 'file'; count: number }
   /** Vue unique : son genre seulement (le premier, s'il y en a plusieurs). */

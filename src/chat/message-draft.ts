@@ -1,5 +1,10 @@
 import { MAX_ATTACHMENTS_PER_MESSAGE } from '../attachments/attachments.constants';
 import type { Attachment } from '../attachments/attachment.types';
+import {
+  parseRoundTableRequest,
+  type RoundTableRequest,
+  voiceLengthError,
+} from './round-table';
 
 export const MAX_MESSAGE_LENGTH = 2000;
 
@@ -10,6 +15,7 @@ export interface RawMessageDraft {
   viewOnce?: unknown;
   important?: unknown;
   together?: unknown;
+  roundTable?: unknown;
 }
 
 /** Un message prêt à partir : texte nettoyé, pièces jointes résolues. */
@@ -21,6 +27,8 @@ export interface MessageDraft {
   important: boolean;
   /** Vocal à écouter ensemble : scellé jusqu’à ce que son auteur le lance pour tous. */
   together: boolean;
+  /** Tour de table : le vocal est une question posée au groupe (`null` : message ordinaire). */
+  roundTable: RoundTableRequest | null;
 }
 
 export type DraftParsing =
@@ -62,7 +70,11 @@ export function parseMessageDraft(
   if (!attachments) {
     return { ok: false, error: 'Pièce jointe introuvable ou expirée' };
   }
-  if (!content && attachments.length === 0) {
+  const round = parseRoundTableRequest(raw.roundTable);
+  if (!round.ok) return round;
+  const { roundTable } = round;
+  // Un tour de table peut ne tenir qu'en sa question écrite.
+  if (!content && attachments.length === 0 && !roundTable?.question) {
     return { ok: false, error: 'Message vide' };
   }
   if (
@@ -83,5 +95,34 @@ export function parseMessageDraft(
       error: 'Seul un vocal, seul et sans vue unique, s’écoute ensemble',
     };
   }
-  return { ok: true, content, attachments, viewOnce, important, together };
+  // La question d'un tour de table : écrite (`roundTable.question`) ou dite
+  // (un vocal seul) — l'une ou l'autre, jamais d'autre texte ni d'autre option.
+  if (roundTable) {
+    const isWritten = roundTable.question !== null && attachments.length === 0;
+    const isSpoken = roundTable.question === null && isSingleVoice;
+    if (
+      viewOnce ||
+      together ||
+      important ||
+      content ||
+      !(isWritten || isSpoken)
+    ) {
+      return {
+        ok: false,
+        error:
+          'Un tour de table se lance d’une question, écrite ou dite, sans autre option',
+      };
+    }
+    const tooLong = isSpoken ? voiceLengthError(attachments[0]) : null;
+    if (tooLong) return { ok: false, error: tooLong };
+  }
+  return {
+    ok: true,
+    content,
+    attachments,
+    viewOnce,
+    important,
+    together,
+    roundTable,
+  };
 }

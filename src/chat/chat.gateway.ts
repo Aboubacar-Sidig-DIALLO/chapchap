@@ -49,6 +49,7 @@ import { MAX_MESSAGE_LENGTH, parseMessageDraft } from './message-draft';
 import { parseMentions } from './mentions';
 import type { MessagePublisher } from './message-publisher';
 import { parseReplyTo } from './replies';
+import { parseRoundTableReply } from './round-table';
 import type {
   ChatMessage,
   ChatUser,
@@ -239,13 +240,18 @@ export class ChatGateway
       this.attachmentsService.resolve(ids),
     );
     if (!draft.ok) return draft;
-    const { content, attachments, viewOnce, important, together } = draft;
+    const { content, attachments, viewOnce, important, together, roundTable } =
+      draft;
     // Écouter ensemble a besoin d'un public : celui d'un groupe.
     if (together && conversation.type !== 'group') {
       return {
         ok: false,
         error: "L'écoute ensemble se choisit dans un groupe",
       };
+    }
+    // Un tour de table, c'est faire parler tout un groupe.
+    if (roundTable && conversation.type !== 'group') {
+      return { ok: false, error: 'Le tour de table se lance dans un groupe' };
     }
     const reply = parseReplyTo(payload.replyTo, (id) =>
       this.store(client).find(id),
@@ -264,9 +270,10 @@ export class ChatGateway
     // depuis la connexion : les droits sont relus à chaque envoi.
     const rights = await this.conversationAccess.rights(user.id, conversation);
     if (!rights) return { ok: false, error: NO_ACCESS };
+    // La question écrite d'un tour de table, c'est écrire : il en faut le droit.
     const restricted = restrictionError(
       rights,
-      actionsOfMessage(content, attachments),
+      actionsOfMessage(content || (roundTable?.question ?? ''), attachments),
     );
     if (restricted) return { ok: false, error: restricted };
 
@@ -281,7 +288,12 @@ export class ChatGateway
         ...(important && { important: true as const }),
         ...(mentions.length > 0 && { mentions }),
       },
-      { recipientIds: recipientsOf(conversation, user.id), viewOnce, together },
+      {
+        recipientIds: recipientsOf(conversation, user.id),
+        viewOnce,
+        together,
+        roundTable,
+      },
     );
 
     if (isNew) {
@@ -482,6 +494,62 @@ export class ChatGateway
       .to(client.data.conversation.key)
       .emit('message:updated', result.message);
     return { ok: true };
+  }
+
+  /**
+   * Répond à un tour de table d'un vocal (déjà envoyé), une fois. Il faut
+   * pouvoir envoyer un vocal dans le groupe (droits relus en base). Chacun
+   * reçoit le tour de table à jour, tel qu'il le voit : celui qui vient de
+   * répondre découvre les réponses des autres ; qui n'a pas répondu voit
+   * seulement qu'une réponse de plus l'attend.
+   */
+  @SubscribeMessage('round-table:answer')
+  async handleRoundTableAnswer(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() payload: unknown,
+  ): Promise<SendMessageAck> {
+    const { messageId, ...answer } = (payload ?? {}) as Record<string, unknown>;
+    if (typeof messageId !== 'string') {
+      return { ok: false, error: 'Réponse invalide' };
+    }
+    const parsed = parseRoundTableReply(answer, (ids) =>
+      this.attachmentsService.resolve(ids),
+    );
+    if (!parsed.ok) return parsed;
+    const { reply } = parsed;
+    // Répondre d'un vocal, c'est parler ; par écrit, c'est écrire.
+    const accessError = await this.authorError(client, [
+      'voice' in reply ? 'voice' : 'write',
+    ]);
+    if (accessError) return { ok: false, error: accessError };
+
+    const { user, conversation } = client.data;
+    const store = this.store(client);
+    const result = store.answerRoundTable(messageId, user, reply);
+    if (!result.ok) return result;
+
+    // Un vocal vit et disparaît avec le tour de table.
+    if ('voice' in reply) {
+      this.attachmentsService.expireAt([reply.voice], result.message.expiresAt);
+    }
+    await this.emitToEach(conversation.key, (viewerId) =>
+      store.viewFor(result.message, viewerId),
+    );
+    return { ok: true, message: store.viewFor(result.message, user.id) };
+  }
+
+  /**
+   * Diffuse un message mis à jour à chaque connexion de la conversation,
+   * dans la version que son utilisateur a le droit de voir.
+   */
+  private async emitToEach(
+    conversationKey: string,
+    viewFor: (viewerId: string) => ChatMessage,
+  ) {
+    const sockets = await this.server.in(conversationKey).fetchSockets();
+    for (const socket of sockets) {
+      socket.emit('message:updated', viewFor(socket.data.user.id));
+    }
   }
 
   /**

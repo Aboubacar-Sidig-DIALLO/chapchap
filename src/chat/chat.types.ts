@@ -102,6 +102,49 @@ export interface ChatMessage {
    * personne ne peut l'écouter, pas même lui.
    */
   premiere?: Premiere;
+  /**
+   * Tour de table (groupes) : une question posée à tous (écrite ou dite),
+   * et chacun y répond d'un vocal ou par écrit. On ne découvre
+   * les réponses des autres qu'après avoir répondu soi-même (voir `round-table.ts`).
+   */
+  roundTable?: RoundTable;
+}
+
+/** Le tour de table d'un message : sa question, et les réponses. */
+export interface RoundTable {
+  /** La question écrite (« Ta meilleure nouvelle de la semaine ? ») ; `null` : le vocal suffit. */
+  question: string | null;
+  /** Par ordre d'arrivée. */
+  answers: RoundTableAnswer[];
+}
+
+/**
+ * Une réponse, vocale ou écrite : qui, quand, et son genre (pour un vocal,
+ * sa durée et sa forme) — visibles de tous, pour donner envie. Son contenu
+ * (`voice` ou `text`) n'est remis qu'à ceux qui ont répondu.
+ */
+export interface RoundTableAnswer {
+  user: ChatUser;
+  /** Date ISO 8601. */
+  answeredAt: string;
+  kind: 'voice' | 'text';
+  /** Vocal : sa durée et sa forme d'onde. */
+  durationMs?: number;
+  waveform?: number[];
+  /** Le fichier d'une réponse vocale ; absent tant que le lecteur n'a pas répondu lui-même. */
+  voice?: Attachment;
+  /** Le texte d'une réponse écrite ; absent tant que le lecteur n'a pas répondu lui-même. */
+  text?: string;
+}
+
+/**
+ * Répondre à un tour de table : d'un vocal déjà envoyé (`POST /attachments`),
+ * ou par écrit — l'un ou l'autre.
+ */
+export interface RoundTableAnswerPayload {
+  messageId: string;
+  attachmentId?: string;
+  text?: string;
 }
 
 /** Un vocal à écouter ensemble : ce qu'on en montre avant son lancement. */
@@ -217,6 +260,8 @@ export interface SendMessagePayload {
   important?: boolean;
   /** Vocal à écouter ensemble (vérifié par le serveur : un vocal seul, dans un groupe). */
   together?: boolean;
+  /** Tour de table, et sa question écrite facultative (vérifié par le serveur : un vocal seul, dans un groupe). */
+  roundTable?: unknown;
   /** Le message auquel on répond (vérifié par le serveur). */
   replyTo?: unknown;
   /** Ids des membres mentionnés (« @Nom ») ; vérifiés par le serveur. */

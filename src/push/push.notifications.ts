@@ -17,9 +17,10 @@ import type { MessagePreview, PushNotification } from './push.types';
 /** Ce que contient un message (vocal, photos, fichiers ou texte), sans son contenu. */
 export function messagePreview(
   message: Pick<ChatMessage, 'attachments' | 'viewOnce' | 'important'> &
-    Partial<Pick<ChatMessage, 'premiere'>>,
+    Partial<Pick<ChatMessage, 'premiere' | 'roundTable'>>,
 ): MessagePreview {
   const { attachments, viewOnce, premiere } = message;
+  if (message.roundTable) return { type: 'round-table' };
   if (premiere && !premiere.releasedAt) {
     return { type: 'premiere', durationMs: premiere.durationMs };
   }
@@ -72,6 +73,8 @@ function describe(preview: MessagePreview) {
         : `🎙️ Message vocal · ${formatDuration(preview.durationMs)}`;
     case 'premiere':
       return `🎧 Vocal à écouter ensemble · ${formatDuration(preview.durationMs)}`;
+    case 'round-table':
+      return '🎙️ Tour de table · à vous de répondre';
     case 'photo':
       return preview.count > 1 ? `📷 ${preview.count} photos` : '📷 Photo';
     case 'file':
