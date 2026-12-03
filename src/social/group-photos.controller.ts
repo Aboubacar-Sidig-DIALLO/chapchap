@@ -1,13 +1,4 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
-import {
-  Controller,
-  Get,
-  Header,
-  NotFoundException,
-  Param,
-  StreamableFile,
-} from '@nestjs/common';
+import { Controller, Get, Header, Param, StreamableFile } from '@nestjs/common';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import { GroupPhotosService } from './group-photos.service';
 
@@ -26,22 +17,7 @@ export class GroupPhotosController {
   @AllowAnonymous()
   @Header('X-Content-Type-Options', 'nosniff')
   @Header('Cache-Control', 'public, max-age=31536000, immutable')
-  async download(@Param('photo') name: string): Promise<StreamableFile> {
-    const photo = this.groupPhotos.find(name);
-    const size = photo
-      ? await stat(photo.path).then(
-          (stats) => stats.size,
-          () => null,
-        )
-      : null;
-    if (!photo || size === null) {
-      throw new NotFoundException('Photo introuvable');
-    }
-
-    return new StreamableFile(createReadStream(photo.path), {
-      type: photo.mimeType,
-      length: size,
-      disposition: 'inline',
-    });
+  download(@Param('photo') name: string): Promise<StreamableFile> {
+    return this.groupPhotos.stream(name);
   }
 }

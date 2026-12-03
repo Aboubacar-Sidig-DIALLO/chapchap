@@ -22,11 +22,16 @@ describe('userDeleteHooks', () => {
     // Liens lus avant la suppression (qui les efface en cascade)…
     await userDeleteHooks.before({ id: 'ana' });
     // …et annoncés une fois le compte supprimé.
-    await userDeleteHooks.after({ id: 'ana' });
+    await userDeleteHooks.after({ id: 'ana', image: '/profile-photos/a.png' });
 
     expect(signedOut).toEqual(['ana']);
     expect(deleted).toEqual([
-      { userId: 'ana', relatedUserIds: ['bob'], groupIds: ['g1'] },
+      {
+        userId: 'ana',
+        relatedUserIds: ['bob'],
+        groupIds: ['g1'],
+        image: '/profile-photos/a.png',
+      },
     ]);
     subscriptions.forEach((subscription) => subscription.unsubscribe());
   });

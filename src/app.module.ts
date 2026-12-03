@@ -10,6 +10,7 @@ import { CallModule } from './call/call.module';
 import { ChatModule } from './chat/chat.module';
 import { DatabaseModule } from './database/database.module';
 import { InvitesModule } from './invites/invites.module';
+import { ProfileModule } from './profile/profile.module';
 import { QuietModeModule } from './quiet-mode/quiet-mode.module';
 import { ScheduledModule } from './scheduled/scheduled.module';
 import { SocialModule } from './social/social.module';
@@ -23,6 +24,7 @@ import { TalkieModule } from './talkie/talkie.module';
     AuthModule.forRoot({ auth, middleware: setClientIp }),
     DatabaseModule,
     SocialModule,
+    ProfileModule,
     InvitesModule,
     QuietModeModule,
     ChatModule,

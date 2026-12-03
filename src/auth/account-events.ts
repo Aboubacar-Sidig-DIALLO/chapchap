@@ -7,6 +7,8 @@ export interface DeletedAccount {
   relatedUserIds: string[];
   /** Groupes dont il faisait partie. */
   groupIds: string[];
+  /** Sa photo de profil (adresse), à effacer du disque ; `null` sans photo. */
+  image: string | null;
 }
 
 /**
@@ -15,7 +17,7 @@ export interface DeletedAccount {
  * les connexions et prévenir les autres utilisateurs.
  */
 export const accountEvents = {
-  /** Nom ou adresse modifiés : les listes de ses amis sont à rafraîchir. */
+  /** Nom, photo ou adresse modifiés : les listes de ses amis sont à rafraîchir. */
   updated$: new Subject<{ userId: string }>(),
   /** Toutes ses sessions ont été supprimées : ses connexions temps réel doivent se fermer. */
   signedOutEverywhere$: new Subject<{ userId: string }>(),

@@ -56,6 +56,20 @@ function normalizeName(name: unknown): string {
   return normalized;
 }
 
+/**
+ * `image` (la photo de profil) n'est jamais une adresse fournie par le client :
+ * une image hébergée ailleurs révélerait l'IP de ses amis à ce site, à chaque
+ * affichage. Elle s'envoie comme fichier, vérifié et stocké par l'API
+ * (`src/profile/`), qui seule écrit ce champ.
+ */
+function rejectImageInput(image: unknown) {
+  if (image === undefined) return;
+  throw new APIError('BAD_REQUEST', {
+    code: AUTH_ERROR.IMAGE_NOT_EDITABLE,
+    message: 'La photo de profil se change depuis votre profil',
+  });
+}
+
 /** Champs du compte qui ne regardent que lui : leurs amis n'en savent rien. */
 const PREFERENCE_FIELDS = new Set(['reviewBeforeSend']);
 
@@ -177,13 +191,15 @@ export const auth = betterAuth({
     session: sessionHooks,
     user: {
       create: {
+        // Un compte naît sans photo : il en ajoute une depuis son profil.
         before: (user) =>
           Promise.resolve({
-            data: { ...user, name: normalizeName(user.name) },
+            data: { ...user, name: normalizeName(user.name), image: null },
           }),
       },
       update: {
         before: async (user, context) => {
+          rejectImageInput(user.image);
           const data =
             user.name === undefined
               ? user

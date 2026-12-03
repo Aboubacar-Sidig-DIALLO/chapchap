@@ -13,7 +13,7 @@ import type { Subscription } from 'rxjs';
 import type { Server, Socket } from 'socket.io';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { accountEvents } from '../auth/account-events';
-import { authenticateSocket } from '../auth/socket-auth';
+import { authenticateSocket, findChatUser } from '../auth/socket-auth';
 import { CLIENT_ORIGIN } from '../config';
 import {
   type Conversation,
@@ -181,7 +181,28 @@ export class ChatGateway
         this.server.to(userRoom(userId)).emit('session:ended');
         this.server.in(userRoom(userId)).disconnectSockets(true);
       }),
+      accountEvents.updated$.subscribe(
+        ({ userId }) => void this.refreshUser(userId),
+      ),
     );
+  }
+
+  /**
+   * Nom ou photo changés : ses connexions ouvertes (chat, appel, talkie)
+   * signent désormais ses prochains messages avec les nouveaux, sans attendre
+   * une reconnexion. Mise à jour en place : les présences et participants
+   * d'appel, qui partagent cet objet, suivent d'eux-mêmes.
+   */
+  private async refreshUser(userId: string) {
+    try {
+      const sockets = await this.server.in(userRoom(userId)).fetchSockets();
+      if (sockets.length === 0) return;
+      const user = await findChatUser(userId);
+      if (!user) return;
+      for (const socket of sockets) Object.assign(socket.data.user, user);
+    } catch {
+      // Sans gravité : la prochaine connexion lira l'identité à jour.
+    }
   }
 
   onModuleDestroy() {

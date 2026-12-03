@@ -22,6 +22,8 @@ export const IMPERSONATION_SESSION_SECONDS = 30 * 60;
 export const AUTH_ERROR = {
   NAME_REQUIRED: 'NAME_REQUIRED',
   NAME_TOO_LONG: 'NAME_TOO_LONG',
+  /** La photo de profil ne s'envoie que comme fichier (`PUT /profile/photo`). */
+  IMAGE_NOT_EDITABLE: 'IMAGE_NOT_EDITABLE',
   INVALID_EMAIL: 'INVALID_EMAIL',
   ACCOUNT_EXISTS: 'ACCOUNT_EXISTS',
   /**
