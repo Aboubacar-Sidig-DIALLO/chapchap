@@ -31,6 +31,8 @@ import {
   groupLifetimeSchema,
   type GroupLockInput,
   groupLockSchema,
+  type GroupMuteInput,
+  groupMuteSchema,
   type GroupPermissionsInput,
   groupPermissionsSchema,
   type GroupVisibilityInput,
@@ -187,6 +189,26 @@ export class GroupsController {
       this.socialGateway.notifyChange([me]);
       this.socialEvents.groupUpdated(group.id);
     }
+    return group;
+  }
+
+  /**
+   * `PUT /groups/:groupId/mute` : met le groupe en sourdine pour soi (8 h,
+   * 1 semaine, toujours) ou la lève (`duration: null`). Personne d'autre n'en
+   * sait rien ; seuls mes autres onglets et appareils se mettent à jour.
+   */
+  @Put(':groupId/mute')
+  async setMute(
+    @Session() session: UserSession,
+    @Param('groupId', groupIdPipe) groupId: string,
+    @Body(new ZodValidationPipe(groupMuteSchema)) body: GroupMuteInput,
+  ): Promise<GroupSummary> {
+    const group = await this.groupsService.setMute(
+      session.user.id,
+      groupId,
+      body.duration,
+    );
+    this.socialGateway.notifyChange([session.user.id]);
     return group;
   }
 

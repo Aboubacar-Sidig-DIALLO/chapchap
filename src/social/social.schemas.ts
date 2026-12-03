@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MUTE_DURATION_IDS } from './group-mute';
 import {
   CALL_DESCRIPTION_MAX_LENGTH,
   CALL_TITLE_MAX_LENGTH,
@@ -92,6 +93,20 @@ export const groupLockSchema = z.object({
 });
 
 export type GroupLockInput = z.infer<typeof groupLockSchema>;
+
+/**
+ * Sourdine du groupe, pour soi : une durée toute faite (calculée à l'heure du
+ * serveur), ou `null` pour réactiver les notifications.
+ */
+export const groupMuteSchema = z.object({
+  duration: z
+    .enum(MUTE_DURATION_IDS, {
+      error: 'Choisissez 8 heures, 1 semaine ou toujours',
+    })
+    .nullable(),
+});
+
+export type GroupMuteInput = z.infer<typeof groupMuteSchema>;
 
 /** Nouvelle date de dissolution du groupe, ou `null` pour le garder. */
 export const groupLifetimeSchema = z.object({ expiresAt: expiresAtSchema });

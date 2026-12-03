@@ -55,12 +55,12 @@ export function notifyNewMessage(
   const preview = messagePreview(message);
   const mentionedIds = recipientIds.filter((id) => isMentioned(message, id));
 
-  socialGateway.notifyMessage(
+  void socialGateway.notifyMessage(
     recipientIds.filter((id) => !mentionedIds.includes(id)),
     notice,
     preview,
   );
-  socialGateway.notifyMessage(
+  void socialGateway.notifyMessage(
     mentionedIds,
     { ...notice, mentioned: true },
     preview,

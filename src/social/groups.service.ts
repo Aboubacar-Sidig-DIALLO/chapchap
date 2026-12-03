@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectPrisma } from '../database/database.module';
@@ -16,6 +17,7 @@ import {
 } from './conversation-access.service';
 import { FriendsService } from './friends.service';
 import { lifetimeError } from './group-lifetime';
+import { type MuteDuration, muteFor, toGroupMute } from './group-mute';
 import { scheduledCallError } from './scheduled-call';
 import { GroupPhotosService } from './group-photos.service';
 import {
@@ -55,6 +57,9 @@ const GROUP_INCLUDE = {
       canWrite: true,
       canSendVoice: true,
       canCall: true,
+      // Seule celle du lecteur est montrée (voir `toSummary`).
+      muted: true,
+      mutedUntil: true,
       user: { select: PUBLIC_USER_SELECT },
     },
     orderBy: BY_SENIORITY,
@@ -155,6 +160,8 @@ const REQUIRED_ROLE = {
  */
 @Injectable()
 export class GroupsService {
+  private readonly logger = new Logger(GroupsService.name);
+
   constructor(
     @InjectPrisma() private readonly prisma: PrismaClient,
     private readonly friendsService: FriendsService,
@@ -233,6 +240,52 @@ export class GroupsService {
   /** Membres actuels d'un groupe (vide s'il n'existe plus). */
   async memberIds(groupId: string): Promise<string[]> {
     return memberIdsOf(this.prisma, groupId);
+  }
+
+  /**
+   * Met le groupe en sourdine pour `userId` (ou la lève, `duration: null`).
+   * Un choix personnel : il ne demande aucun droit, et même un groupe
+   * verrouillé peut se taire. Renvoie le groupe tel qu'il le voit.
+   */
+  async setMute(
+    userId: string,
+    groupId: string,
+    duration: MuteDuration | null,
+  ): Promise<GroupSummary> {
+    const { count } = await this.prisma.groupMember.updateMany({
+      where: { groupId, userId },
+      data: muteFor(duration),
+    });
+    if (count === 0) throw new NotFoundException(NOT_FOUND);
+    return this.get(userId, groupId);
+  }
+
+  /**
+   * Parmi `userIds`, ceux qui ont mis le groupe en sourdine en ce moment. En
+   * cas de panne, personne : mieux vaut une notification de trop qu'un
+   * message qu'on ne voit pas arriver.
+   */
+  async mutedMemberIds(
+    groupId: string,
+    userIds: string[],
+    now = new Date(),
+  ): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    try {
+      const members = await this.prisma.groupMember.findMany({
+        where: {
+          groupId,
+          userId: { in: userIds },
+          muted: true,
+          OR: [{ mutedUntil: null }, { mutedUntil: { gt: now } }],
+        },
+        select: { userId: true },
+      });
+      return members.map((member) => member.userId);
+    } catch (error) {
+      this.logger.warn(`Sourdines illisibles : ${String(error)}`);
+      return [];
+    }
   }
 
   /**
@@ -840,10 +893,12 @@ export class GroupsService {
 
   /**
    * Le groupe tel que `viewerId` le voit : l'appel en cours (lui en a-t-on
-   * retiré ?), et les demandes pour rejoindre s'il peut y répondre.
+   * retiré ?), les demandes pour rejoindre s'il peut y répondre, et sa
+   * sourdine (jamais celle des autres).
    */
   private toSummary(group: GroupWithMembers, viewerId: string): GroupSummary {
     const isManager = canInvite(group.ownerId, group.members, viewerId);
+    const viewer = group.members.find((member) => member.userId === viewerId);
     return {
       id: group.id,
       name: group.name,
@@ -883,6 +938,7 @@ export class GroupsService {
         : [],
       permissions: groupPermissions(group),
       call: this.ongoingCalls.viewFor(groupKey(group.id), viewerId),
+      mute: viewer ? toGroupMute(viewer) : null,
     };
   }
 }

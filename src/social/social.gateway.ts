@@ -163,14 +163,25 @@ export class SocialGateway
 
   /**
    * Annonce un appel (début, participants, fin) aux membres de la
-   * conversation, et le fait sonner chez les autres quand il commence.
+   * conversation, et le fait sonner chez les autres quand il commence — pas
+   * chez qui a mis le groupe en sourdine : il voit l'appel en cours, sans
+   * sonnerie. Une invitation à le rejoindre, elle, sonne toujours.
    */
   private async notifyCall({
     conversation,
     call,
     startedBy,
   }: OngoingCallUpdate) {
-    for (const userId of await this.membersOf(conversation)) {
+    const memberIds = await this.membersOf(conversation);
+    const mutedIds = new Set(
+      startedBy && conversation.groupId
+        ? await this.groupsService.mutedMemberIds(
+            conversation.groupId,
+            memberIds,
+          )
+        : [],
+    );
+    for (const userId of memberIds) {
       const target = targetFor(conversation, userId);
       if (!target) continue;
       const room = userRoom(userId);
@@ -178,7 +189,7 @@ export class SocialGateway
         conversation: target,
         call: call?.view(userId) ?? null,
       });
-      if (startedBy && startedBy.id !== userId) {
+      if (startedBy && startedBy.id !== userId && !mutedIds.has(userId)) {
         this.ring(conversation, [userId], { by: startedBy, reason: 'started' });
       }
     }
@@ -248,16 +259,30 @@ export class SocialGateway
    * Signale un nouveau message aux destinataires : pastille et annonce sur
    * l'accueil, notification push hors de l'application (`preview` : son genre,
    * jamais son contenu).
+   *
+   * Groupe en sourdine : la pastille compte toujours (l'accueil le sait et
+   * n'annonce rien), mais aucune notification ne part — sauf s'il vous
+   * mentionne.
    */
-  notifyMessage(
+  async notifyMessage(
     userIds: string[],
     notice: MessageNotice,
     preview: MessagePreview,
   ) {
     if (userIds.length === 0) return;
     this.server.to(userIds.map(userRoom)).emit('social:message', notice);
+    const { conversation } = notice;
+    const mutedIds =
+      conversation.type === 'group' && !notice.mentioned
+        ? new Set(
+            await this.groupsService.mutedMemberIds(
+              conversation.groupId,
+              userIds,
+            ),
+          )
+        : new Set<string>();
     this.push.send(
-      userIds,
+      userIds.filter((id) => !mutedIds.has(id)),
       messageNotification(
         notice.conversation,
         notice.from,

@@ -160,6 +160,15 @@ export interface ScheduledGroupCall {
   description: string | null;
 }
 
+/**
+ * Votre sourdine du groupe (personne d'autre ne la voit) : ses messages
+ * arrivent sans notification ni annonce, jusqu'à `until` (ISO 8601), ou
+ * jusqu'à ce que vous la leviez (`null`).
+ */
+export interface GroupMute {
+  until: string | null;
+}
+
 export interface GroupSummary {
   id: string;
   name: string;
@@ -195,6 +204,8 @@ export interface GroupSummary {
   permissions: GroupPermissions;
   /** Appel en cours dans le groupe, visible sans y entrer. */
   call: OngoingCall | null;
+  /** Votre sourdine en cours ; `null` : vous êtes prévenu de tout. */
+  mute: GroupMute | null;
 }
 
 /** Membre d'un groupe tel que le voit un invité : qui il rejoindrait. */

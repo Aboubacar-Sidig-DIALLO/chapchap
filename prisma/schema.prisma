@@ -284,6 +284,12 @@ model GroupMember {
   canSendVoice Boolean @default(true)
   canCall      Boolean @default(true)
 
+  /// Sourdine, son choix à lui seul : les messages du groupe arrivent sans notification,
+  /// annonce ni sonnerie (une mention passe quand même). Jusqu'à `mutedUntil`, ou pour
+  /// toujours si `null` ; échue, elle ne compte plus. Voir `src/social/group-mute.ts`.
+  muted      Boolean   @default(false)
+  mutedUntil DateTime?
+
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
 
