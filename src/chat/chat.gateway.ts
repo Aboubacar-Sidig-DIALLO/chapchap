@@ -653,7 +653,11 @@ export class ChatGateway
     return { ok: true, files };
   }
 
-  /** Le participant a écouté un message vocal ; diffusé à tous (dont ses autres onglets). */
+  /**
+   * Le participant a écouté un message vocal (dans sa conversation, en
+   * podcast…) ; diffusé à tous (dont ses autres onglets), et retiré de ses
+   * vocaux en attente sur l'accueil.
+   */
   @SubscribeMessage('voice:listened')
   handleListened(
     @ConnectedSocket() client: ChatSocket,
@@ -667,6 +671,7 @@ export class ChatGateway
       this.server
         .to(conversation.key)
         .emit('voice:listened', { messageId, user });
+      this.socialGateway.notifyVoiceListened(user.id, { messageId });
     }
   }
 
@@ -699,6 +704,8 @@ export class ChatGateway
       this.server
         .to(conversation.key)
         .emit('voice:listened', { messageId, user });
+      // Ses autres écrans (un autre onglet, son téléphone) le retirent aussi de la file.
+      this.socialGateway.notifyVoiceListened(user.id, { messageId });
     }
     const changes = store.markMessageSeen(user.id, messageId);
     this.applyCountdowns(conversation.key, changes);

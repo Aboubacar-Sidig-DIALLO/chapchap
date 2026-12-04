@@ -48,6 +48,7 @@ import type {
   SocialClientEvents,
   SocialNotice,
   SocialServerEvents,
+  VoiceListenedNotice,
 } from './social.types';
 import { userRoom } from './social.utils';
 
@@ -308,6 +309,14 @@ export class SocialGateway
     this.server
       .to(userIds.map(userRoom))
       .emit('social:message-removed', notice);
+  }
+
+  /**
+   * Signale à `userId` seul (tous ses écrans) qu'il a écouté ce vocal jusqu'au
+   * bout : il quitte ses vocaux en attente, quel que soit l'endroit de l'écoute.
+   */
+  notifyVoiceListened(userId: string, notice: VoiceListenedNotice) {
+    this.server.to(userRoom(userId)).emit('social:voice-listened', notice);
   }
 }
 

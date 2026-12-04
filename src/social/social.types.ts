@@ -336,6 +336,12 @@ export interface SocialServerEvents {
   'social:message': (event: MessageNotice) => void;
   /** Un message annoncé n'est plus à lire (retiré ou supprimé) : la pastille le décompte. */
   'social:message-removed': (event: MessageRemovedNotice) => void;
+  /**
+   * Vous avez écouté un vocal jusqu'au bout (dans sa conversation, en podcast
+   * ou depuis la file de l'accueil) : vos autres écrans le retirent de vos
+   * vocaux en attente.
+   */
+  'social:voice-listened': (event: VoiceListenedNotice) => void;
   /** Un ami arrive ou quitte l'application. */
   'presence:changed': (event: PresenceChange) => void;
   /**
@@ -396,5 +402,10 @@ export interface MessageNotice {
 /** Un message annoncé a été retiré (par son auteur) ou supprimé (modération) : il n'est plus à lire. */
 export interface MessageRemovedNotice {
   conversation: ConversationTarget;
+  messageId: string;
+}
+
+/** Le vocal que vous venez d'écouter : seul son identifiant voyage, rien de son contenu. */
+export interface VoiceListenedNotice {
   messageId: string;
 }
