@@ -374,6 +374,8 @@ export interface ServerToClientEvents extends CallServerEvents {
   'talkie:ended': (event: TalkEndedEvent) => void;
   /** Écouter ensemble : un vocal démarre pour tous à `startsAt` (heure du serveur). */
   'together:started': (event: TogetherEvent) => void;
+  /** L'écoute a été mise en pause ou reprise : la nouvelle horloge partagée. */
+  'together:updated': (event: TogetherEvent) => void;
   /** Une réaction en direct pendant l'écoute (pas renvoyée à son auteur). */
   'together:reaction': (event: TogetherReactionEvent) => void;
   /** L'écoute est finie, ou arrêtée pour tous. */

@@ -6,7 +6,10 @@ import {
   MAX_REACTIONS_PER_WINDOW,
   MOMENT_SPACING_MS,
   MOMENT_STEP_MS,
+  MAX_SEEKS_PER_WINDOW,
   REACTION_WINDOW_MS,
+  SEEK_WINDOW_MS,
+  TOGGLE_COOLDOWN_MS,
 } from './together.constants';
 import type { TogetherEvent } from './together.types';
 
@@ -18,6 +21,10 @@ export interface Listening extends TogetherEvent {
   recentReactions: Map<string, number[]>;
   /** Dernier moment enregistré par chacun (ms dans le vocal). */
   lastMoments: Map<string, number>;
+  /** Dernière pause ou reprise (ms), pour ignorer les doubles appuis. */
+  lastToggleAt: number;
+  /** Instants des derniers déplacements dans le vocal, pour en limiter le débit. */
+  recentSeeks: number[];
 }
 
 interface StartInput {
@@ -52,8 +59,11 @@ export class TogetherService {
       id: randomUUID(),
       ...input,
       startsAt: now + LEAD_MS,
+      pausedElapsedMs: null,
       recentReactions: new Map(),
       lastMoments: new Map(),
+      lastToggleAt: Number.NEGATIVE_INFINITY,
+      recentSeeks: [],
     };
     this.listenings.set(conversationKey, listening);
     return listening;
@@ -68,12 +78,50 @@ export class TogetherService {
     return listening;
   }
 
+  /**
+   * Met en pause ou reprend pour tous. En pause, l'horloge est figée ; à la
+   * reprise, le départ est décalé d'autant : chacun repart du même endroit.
+   * Renvoie `false` si rien n'a changé (double appui, vocal déjà fini).
+   */
+  togglePause(listening: Listening, now = Date.now()): boolean {
+    if (now - listening.lastToggleAt < TOGGLE_COOLDOWN_MS) return false;
+
+    if (listening.pausedElapsedMs === null) {
+      const elapsedMs = now - listening.startsAt;
+      if (elapsedMs >= listening.durationMs) return false;
+      listening.pausedElapsedMs = elapsedMs;
+    } else {
+      listening.startsAt = now - listening.pausedElapsedMs;
+      listening.pausedElapsedMs = null;
+    }
+    listening.lastToggleAt = now;
+    return true;
+  }
+
+  /**
+   * Place le vocal à `atMs` pour tous (borné à sa durée), en gardant la
+   * pause ou la lecture. Renvoie `false` si refusé (débit dépassé).
+   */
+  seek(listening: Listening, atMs: number, now = Date.now()): boolean {
+    listening.recentSeeks = listening.recentSeeks.filter(
+      (at) => now - at < SEEK_WINDOW_MS,
+    );
+    if (listening.recentSeeks.length >= MAX_SEEKS_PER_WINDOW) return false;
+    listening.recentSeeks.push(now);
+
+    const targetMs = Math.min(Math.max(atMs, 0), listening.durationMs);
+    if (listening.pausedElapsedMs === null) {
+      listening.startsAt = now - targetMs;
+    } else {
+      listening.pausedElapsedMs = targetMs;
+    }
+    return true;
+  }
+
   /** Où en est le vocal à `now` (ms), borné à sa durée ; 0 pendant le décompte. */
   positionAt(listening: Listening, now = Date.now()): number {
-    return Math.min(
-      Math.max(now - listening.startsAt, 0),
-      listening.durationMs,
-    );
+    const elapsedMs = listening.pausedElapsedMs ?? now - listening.startsAt;
+    return Math.min(Math.max(elapsedMs, 0), listening.durationMs);
   }
 
   /** La réaction de `userId` passe-t-elle (débit borné) ? Si oui, elle est comptée. */

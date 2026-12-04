@@ -26,7 +26,7 @@ import {
 import { isCutOff, restrictionError } from '../../social/group-rights';
 import { userRoom } from '../../social/social.utils';
 import { TalkieService } from '../talkie.service';
-import { END_GRACE_MS } from './together.constants';
+import { END_GRACE_MS, MAX_PAUSE_MS } from './together.constants';
 import { TogetherService, type Listening } from './together.service';
 import type {
   TogetherEndedEvent,
@@ -59,8 +59,9 @@ function toEvent({
   by,
   startsAt,
   durationMs,
+  pausedElapsedMs,
 }: Listening): TogetherEvent {
-  return { id, messageId, by, startsAt, durationMs };
+  return { id, messageId, by, startsAt, durationMs, pausedElapsedMs };
 }
 
 /**
@@ -286,14 +287,64 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
   /** Arrête l'écoute pour tous : celui qui l'a lancée, ou un modérateur du groupe. */
   @SubscribeMessage('together:stop')
   handleStop(@ConnectedSocket() client: TogetherSocket) {
+    const listening = this.controlled(client);
+    if (listening) {
+      this.finish(client.data.conversation.key, listening.id, 'stopped');
+    }
+  }
+
+  /**
+   * Met en pause ou reprend pour tous (mêmes droits que l'arrêt) : la
+   * nouvelle horloge partagée arrive à chacun, qui s'y cale.
+   */
+  @SubscribeMessage('together:toggle-pause')
+  handleTogglePause(@ConnectedSocket() client: TogetherSocket) {
+    const listening = this.controlled(client);
+    if (!listening || !this.together.togglePause(listening)) return;
+
+    this.announceUpdate(client.data.conversation.key, listening);
+  }
+
+  /**
+   * Place le vocal ailleurs pour tous (revenir en arrière, sauter un
+   * passage) — mêmes droits que la pause ; la pause est conservée.
+   */
+  @SubscribeMessage('together:seek')
+  handleSeek(
+    @ConnectedSocket() client: TogetherSocket,
+    @MessageBody() payload: unknown,
+  ) {
+    const { atMs } = (payload ?? {}) as Record<string, unknown>;
+    if (typeof atMs !== 'number' || !Number.isFinite(atMs)) return;
+
+    const listening = this.controlled(client);
+    if (!listening || !this.together.seek(listening, atMs)) return;
+
+    this.announceUpdate(client.data.conversation.key, listening);
+  }
+
+  /** La nouvelle horloge partagée : fin reprogrammée, et annoncée à tous. */
+  private announceUpdate(key: string, listening: Listening) {
+    this.scheduleEnd(key, listening);
+    this.toAudience(key, listening).emit(
+      'together:updated',
+      toEvent(listening),
+    );
+  }
+
+  /**
+   * L'écoute en cours, si cette connexion la pilote : celui qui l'a lancée,
+   * ou un modérateur du groupe ; `null` sinon.
+   */
+  private controlled(client: TogetherSocket): Listening | null {
     const { user, conversation } = client.data;
     const listening = this.together.current(conversation.key);
-    if (!listening) return;
+    if (!listening) return null;
 
-    const canStop =
+    const canControl =
       listening.by.id === user.id ||
       rightsIn(conversation, user.id)?.moderate === true;
-    if (canStop) this.finish(conversation.key, listening.id, 'stopped');
+    return canControl ? listening : null;
   }
 
   /**
@@ -327,10 +378,17 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
     this.toAudience(key, listening).emit('together:ended', { id, reason });
   }
 
-  /** Le vocal fini (avec une marge), l'écoute se clôt d'elle-même, même sans personne. */
+  /**
+   * Le vocal fini (avec une marge), l'écoute se clôt d'elle-même, même sans
+   * personne ; en pause, elle se clôt si la pause s'éternise. Reprogrammée à
+   * chaque pause, reprise ou déplacement.
+   */
   private scheduleEnd(key: string, listening: Listening) {
+    clearTimeout(this.endTimers.get(key));
     const delay =
-      listening.startsAt + listening.durationMs + END_GRACE_MS - Date.now();
+      listening.pausedElapsedMs === null
+        ? listening.startsAt + listening.durationMs + END_GRACE_MS - Date.now()
+        : MAX_PAUSE_MS;
     const timer = setTimeout(() => {
       this.endTimers.delete(key);
       this.finish(key, listening.id, 'finished');

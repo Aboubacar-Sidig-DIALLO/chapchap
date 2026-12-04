@@ -10,9 +10,14 @@ export interface TogetherEvent {
   messageId: string;
   /** Qui l'a lancée (lui, ou un modérateur, peut l'arrêter pour tous). */
   by: ChatUser;
-  /** Instant du premier son (ms, heure du serveur). */
+  /** Instant du premier son (ms, heure du serveur) ; décalé à chaque reprise. */
   startsAt: number;
   durationMs: number;
+  /**
+   * Pause partagée : où en était le vocal (`now - startsAt`, ms) quand on l'a
+   * mise — négatif pendant le décompte ; `null` : la lecture avance.
+   */
+  pausedElapsedMs: number | null;
 }
 
 /** Une réaction en direct ; `atMs` : où en était le vocal (calculé par le serveur). */
