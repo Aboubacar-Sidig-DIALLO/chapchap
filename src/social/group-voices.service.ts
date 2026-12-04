@@ -41,8 +41,7 @@ const FORMATS = [
 const VOICE_NAME =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webm|ogg|m4a)$/;
 
-const UNAVAILABLE =
-  'Cette présentation vocale n’est plus disponible : enregistrez-la à nouveau';
+const UNAVAILABLE = 'Ce vocal n’est plus disponible : enregistrez-le à nouveau';
 
 /** Une présentation vocale gardée : son fichier, sa durée et son onde. */
 export interface StoredVoice {
@@ -51,17 +50,48 @@ export interface StoredVoice {
   waveform: number[];
 }
 
+/** Un vocal durable tel que la base le garde (fichier, durée, onde) ; `null` sans lui. */
+function voiceNoteOf(
+  file: string | null,
+  durationMs: number | null,
+  waveform: number[],
+): GroupVoiceDescription | null {
+  if (!file || !durationMs) return null;
+  return { url: GroupVoicesService.url(file), durationMs, waveform };
+}
+
 /** La présentation vocale d'un groupe telle que la base la garde ; `null` sans elle. */
 export function voiceDescriptionOf(group: {
   voiceDescription: string | null;
   voiceDescriptionMs: number | null;
   voiceDescriptionWaveform: number[];
 }): GroupVoiceDescription | null {
-  if (!group.voiceDescription || !group.voiceDescriptionMs) return null;
+  return voiceNoteOf(
+    group.voiceDescription,
+    group.voiceDescriptionMs,
+    group.voiceDescriptionWaveform,
+  );
+}
+
+/** Les détails vocaux de l'appel prévu, tels que la base les garde ; `null` sans eux. */
+export function callVoiceOf(group: {
+  callVoice: string | null;
+  callVoiceMs: number | null;
+  callVoiceWaveform: number[];
+}): GroupVoiceDescription | null {
+  return voiceNoteOf(
+    group.callVoice,
+    group.callVoiceMs,
+    group.callVoiceWaveform,
+  );
+}
+
+/** Les colonnes de l'appel prévu pour ses détails vocaux ; `null` : aucun. */
+export function callVoiceColumns(voice: StoredVoice | null) {
   return {
-    url: GroupVoicesService.url(group.voiceDescription),
-    durationMs: group.voiceDescriptionMs,
-    waveform: group.voiceDescriptionWaveform,
+    callVoice: voice?.file ?? null,
+    callVoiceMs: voice?.durationMs ?? null,
+    callVoiceWaveform: voice?.waveform ?? [],
   };
 }
 
@@ -81,8 +111,9 @@ export interface VoiceFile {
 }
 
 /**
- * Présentations vocales des groupes, sur disque et durables (comme leurs
- * photos), quand les vocaux d'une conversation, eux, disparaissent. Chaque
+ * Vocaux durables des groupes — leur présentation, les détails de l'appel
+ * prévu —, sur disque (comme leurs photos), quand les vocaux d'une
+ * conversation, eux, disparaissent. Chaque
  * fichier reçoit un nom aléatoire : son adresse sert de clé d'accès et peut
  * être mise en cache indéfiniment.
  */
@@ -107,8 +138,9 @@ export class GroupVoicesService implements OnModuleInit {
   /**
    * Garde pour de bon un vocal déjà envoyé (`POST /attachments`) : il est
    * vérifié (vocal, durée, format), puis copié hors des pièces jointes, qui
-   * expirent. Le vocal d'origine reste à effacer, une fois le groupe créé
-   * (`discardUpload`).
+   * expirent. Le vocal d'origine reste à effacer, une fois le groupe
+   * enregistré (`discardUpload`). Une présentation comme les détails d'un
+   * appel durent une minute au plus.
    */
   async adopt(attachmentId: string): Promise<StoredVoice> {
     const stored = this.attachments.findPublic(attachmentId);
@@ -119,7 +151,7 @@ export class GroupVoicesService implements OnModuleInit {
       voice.durationMs > GROUP_VOICE_DESCRIPTION_MAX_MS
     ) {
       throw new BadRequestException(
-        `Une présentation vocale dure ${GROUP_VOICE_DESCRIPTION_MAX_MS / 1000} secondes au plus`,
+        `Ce vocal dure ${GROUP_VOICE_DESCRIPTION_MAX_MS / 1000} secondes au plus`,
       );
     }
 

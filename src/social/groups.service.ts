@@ -21,6 +21,8 @@ import { type MuteDuration, muteFor, toGroupMute } from './group-mute';
 import { scheduledCallError } from './scheduled-call';
 import { GroupPhotosService } from './group-photos.service';
 import {
+  callVoiceColumns,
+  callVoiceOf,
   GroupVoicesService,
   voiceColumns,
   voiceDescriptionOf,
@@ -102,9 +104,26 @@ export interface NewGroup {
 }
 
 /** Les fichiers d'un groupe, à effacer du disque quand il disparaît. */
-const GROUP_FILES = { photo: true, voiceDescription: true } as const;
+const GROUP_FILES = {
+  photo: true,
+  voiceDescription: true,
+  callVoice: true,
+} as const;
 
-type GroupFiles = { photo: string | null; voiceDescription: string | null };
+type GroupFiles = {
+  photo: string | null;
+  voiceDescription: string | null;
+  callVoice: string | null;
+};
+
+/** Plus d'appel prévu : ni heure, ni auteur, ni sujet, ni détails (écrits ou vocaux). */
+const NO_SCHEDULED_CALL = {
+  callScheduledAt: null,
+  callScheduledBy: { disconnect: true },
+  callTitle: null,
+  callDescription: null,
+  ...callVoiceColumns(null),
+} as const;
 
 export interface GroupInvited {
   group: GroupSummary;
@@ -138,11 +157,17 @@ export interface DueGroupCall {
   title: string | null;
 }
 
-/** Un appel à prévoir : son heure, et de quoi lui donner du contexte. */
+/**
+ * Un appel à prévoir : son heure, et de quoi lui donner du contexte — des
+ * détails écrits, ou de vive voix (un vocal déjà envoyé). `keepVoice` : en
+ * le modifiant, garder ses détails vocaux actuels.
+ */
 export interface ScheduledCallInput {
   at: Date;
   title: string | null;
   description: string | null;
+  voiceAttachmentId: string | null;
+  keepVoice: boolean;
 }
 
 /** Changement de rôle ou de restrictions d'un membre. */
@@ -485,14 +510,21 @@ export class GroupsService {
 
   /**
    * Prévoit un appel du groupe à `at` (« Appel à 20:00 »), avec son sujet et
-   * ses détails s'il y en a : il sonnera chez tous les membres à l'heure dite.
-   * Il faut pouvoir lancer un appel dans ce groupe (droits relus en base). Un
-   * appel déjà prévu est remplacé.
+   * ses détails — écrits ou de vive voix — s'il y en a : il sonnera chez tous
+   * les membres à l'heure dite. Il faut pouvoir lancer un appel dans ce
+   * groupe (droits relus en base). Un appel déjà prévu est remplacé, et son
+   * ancien vocal effacé du disque (sauf `keepVoice`).
    */
   async scheduleCall(
     userId: string,
     groupId: string,
-    { at, title, description }: ScheduledCallInput,
+    {
+      at,
+      title,
+      description,
+      voiceAttachmentId,
+      keepVoice,
+    }: ScheduledCallInput,
   ): Promise<GroupSummary> {
     const timeError = scheduledCallError(at);
     if (timeError) throw new BadRequestException(timeError);
@@ -505,12 +537,34 @@ export class GroupsService {
     const restricted = restrictionError(rights, ['call']);
     if (restricted) throw new ForbiddenException(restricted);
 
-    return this.update(userId, groupId, {
-      callScheduledAt: at,
-      callScheduledBy: { connect: { id: userId } },
-      callTitle: title,
-      callDescription: description,
+    // Vérifié avant d'écrire quoi que ce soit sur le disque.
+    const { callVoice: previous } = await this.prisma.group.findUniqueOrThrow({
+      where: { id: groupId },
+      select: { callVoice: true },
     });
+    const voice = voiceAttachmentId
+      ? await this.groupVoices.adopt(voiceAttachmentId)
+      : null;
+    const keepsPrevious = keepVoice && previous !== null;
+
+    let group: GroupSummary;
+    try {
+      group = await this.update(userId, groupId, {
+        callScheduledAt: at,
+        callScheduledBy: { connect: { id: userId } },
+        callTitle: title,
+        callDescription: description,
+        ...(keepsPrevious ? {} : callVoiceColumns(voice)),
+      });
+    } catch (error) {
+      await this.groupVoices.remove(voice?.file ?? null);
+      throw error;
+    }
+    if (!keepsPrevious) await this.groupVoices.remove(previous);
+    if (voiceAttachmentId) {
+      await this.groupVoices.discardUpload(voiceAttachmentId);
+    }
+    return group;
   }
 
   /**
@@ -531,6 +585,7 @@ export class GroupsService {
             ownerId: true,
             callScheduledAt: true,
             callScheduledById: true,
+            callVoice: true,
           },
         },
       },
@@ -546,12 +601,9 @@ export class GroupsService {
         'Seuls son auteur, le propriétaire et les administrateurs peuvent annuler cet appel',
       );
     }
-    return this.update(userId, groupId, {
-      callScheduledAt: null,
-      callScheduledBy: { disconnect: true },
-      callTitle: null,
-      callDescription: null,
-    });
+    const updated = await this.update(userId, groupId, NO_SCHEDULED_CALL);
+    await this.groupVoices.remove(group.callVoice);
+    return updated;
   }
 
   /**
@@ -565,6 +617,7 @@ export class GroupsService {
       select: {
         id: true,
         callTitle: true,
+        callVoice: true,
         callScheduledBy: { select: PUBLIC_USER_SELECT },
         owner: { select: PUBLIC_USER_SELECT },
       },
@@ -572,7 +625,7 @@ export class GroupsService {
 
     const taken: DueGroupCall[] = [];
     for (const group of due) {
-      // Seul le passage qui le retire le fait sonner.
+      // Seul le passage qui le retire le fait sonner (et efface son vocal).
       const { count } = await this.prisma.group.updateMany({
         where: { id: group.id, callScheduledAt: { lte: now } },
         data: {
@@ -580,8 +633,10 @@ export class GroupsService {
           callScheduledById: null,
           callTitle: null,
           callDescription: null,
+          ...callVoiceColumns(null),
         },
       });
+      if (count > 0) await this.groupVoices.remove(group.callVoice);
       const by = group.callScheduledBy ?? group.owner;
       if (count === 0 || !by) continue;
       taken.push({ groupId: group.id, by, title: group.callTitle });
@@ -909,11 +964,16 @@ export class GroupsService {
     return deleted;
   }
 
-  /** Efface du disque la photo et la présentation vocale d'un groupe disparu. */
-  private async removeFiles({ photo, voiceDescription }: GroupFiles) {
+  /** Efface du disque la photo et les vocaux (présentation, appel prévu) d'un groupe disparu. */
+  private async removeFiles({
+    photo,
+    voiceDescription,
+    callVoice,
+  }: GroupFiles) {
     await Promise.all([
       this.groupPhotos.remove(photo),
       this.groupVoices.remove(voiceDescription),
+      this.groupVoices.remove(callVoice),
     ]);
   }
 
@@ -1011,6 +1071,7 @@ export class GroupsService {
             by: group.callScheduledBy,
             title: group.callTitle,
             description: group.callDescription,
+            voice: callVoiceOf(group),
           }
         : null,
       joinRequests: isManager

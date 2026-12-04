@@ -214,17 +214,30 @@ const callDescriptionSchema = z
 
 /**
  * Un appel de groupe prévu : son heure (ISO 8601), et de quoi lui donner du
- * contexte. Sa plage (une minute à un an) est vérifiée par `GroupsService`,
- * à l'heure du serveur.
+ * contexte — un sujet, puis des détails écrits (`description`) ou de vive
+ * voix (`voiceAttachmentId`, un vocal déjà envoyé), l'un ou l'autre.
+ * `keepVoice` : en modifiant l'appel, garder ses détails vocaux actuels.
+ * Sa plage (une minute à un an) est vérifiée par `GroupsService`, à l'heure
+ * du serveur.
  */
-export const scheduleCallSchema = z.object({
-  at: z.iso
-    .datetime({ offset: true, error: 'Heure d’appel invalide' })
-    .transform((value) => new Date(value)),
-  title: callTitleSchema.nullish().transform((title) => title ?? null),
-  description: callDescriptionSchema
-    .nullish()
-    .transform((text) => text ?? null),
-});
+export const scheduleCallSchema = z
+  .object({
+    at: z.iso
+      .datetime({ offset: true, error: 'Heure d’appel invalide' })
+      .transform((value) => new Date(value)),
+    title: callTitleSchema.nullish().transform((title) => title ?? null),
+    description: callDescriptionSchema
+      .nullish()
+      .transform((text) => text ?? null),
+    voiceAttachmentId: idSchema.nullish().transform((id) => id ?? null),
+    keepVoice: z.boolean().default(false),
+  })
+  .refine(
+    ({ description, voiceAttachmentId, keepVoice }) =>
+      [description !== null, voiceAttachmentId !== null, keepVoice].filter(
+        Boolean,
+      ).length <= 1,
+    { error: 'Donnez les détails par écrit ou de vive voix, pas les deux' },
+  );
 
 export type ScheduleCallInput = z.infer<typeof scheduleCallSchema>;

@@ -37,3 +37,42 @@ describe('Appel prévu : sujet et détails', () => {
     ).toBe(false);
   });
 });
+
+describe('Appel prévu : détails écrits ou de vive voix', () => {
+  it('accepte des détails vocaux (un vocal déjà envoyé)', () => {
+    expect(
+      scheduleCallSchema.parse({ at, voiceAttachmentId: 'att-1' }),
+    ).toMatchObject({
+      description: null,
+      voiceAttachmentId: 'att-1',
+      keepVoice: false,
+    });
+  });
+
+  it('garde les détails vocaux actuels sur demande', () => {
+    expect(scheduleCallSchema.parse({ at, keepVoice: true })).toMatchObject({
+      voiceAttachmentId: null,
+      keepVoice: true,
+    });
+  });
+
+  it('refuse l’écrit et la voix à la fois', () => {
+    for (const both of [
+      { description: 'Ordre du jour', voiceAttachmentId: 'att-1' },
+      { description: 'Ordre du jour', keepVoice: true },
+      { voiceAttachmentId: 'att-1', keepVoice: true },
+    ]) {
+      expect(scheduleCallSchema.safeParse({ at, ...both }).success).toBe(false);
+    }
+  });
+
+  it('un texte vide ne compte pas : la voix reste permise', () => {
+    expect(
+      scheduleCallSchema.safeParse({
+        at,
+        description: '  ',
+        voiceAttachmentId: 'att-1',
+      }).success,
+    ).toBe(true);
+  });
+});

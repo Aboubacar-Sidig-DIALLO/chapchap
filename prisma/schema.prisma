@@ -263,6 +263,12 @@ model Group {
   /// dise de quoi il s'agit. Facultatifs ; effacés avec l'appel.
   callTitle         String?
   callDescription   String?
+  /// Ses détails de vive voix, à la place de l'écrit (facultatifs) : nom du fichier dans le
+  /// stockage des vocaux de groupe (voir `GroupVoicesService`), sa durée et son onde.
+  /// Effacés, fichier compris, avec l'appel.
+  callVoice         String?
+  callVoiceMs       Int?
+  callVoiceWaveform Int[]     @default([])
 
   /// Ce que les simples membres peuvent faire (propriétaire et administrateurs : toujours tout).
   membersCanWrite     Boolean @default(true)

@@ -5,6 +5,7 @@ import {
   type PrismaClient,
 } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
+import { callVoiceOf } from './group-voices.service';
 import {
   directRights,
   groupPermissions,
@@ -16,6 +17,7 @@ import type {
   Blocking,
   ConversationRights,
   GroupRole,
+  GroupVoiceDescription,
   PublicUser,
 } from './social.types';
 import { pairOf, toPublicUser } from './social.utils';
@@ -71,6 +73,8 @@ export interface ScheduledCallInfo {
   by: { id: string; name: string } | null;
   title: string | null;
   description: string | null;
+  /** Ses détails de vive voix, à la place de l'écrit. */
+  voice: GroupVoiceDescription | null;
 }
 
 /** Même clé pour les deux amis, quel que soit celui qui ouvre la conversation. */
@@ -222,6 +226,9 @@ export class ConversationAccessService {
         callScheduledBy: { select: { id: true, name: true } },
         callTitle: true,
         callDescription: true,
+        callVoice: true,
+        callVoiceMs: true,
+        callVoiceWaveform: true,
         ...GROUP_PERMISSIONS_SELECT,
         members: {
           select: {
@@ -257,6 +264,7 @@ export class ConversationAccessService {
             by: group.callScheduledBy,
             title: group.callTitle,
             description: group.callDescription,
+            voice: callVoiceOf(group),
           }
         : undefined,
     };

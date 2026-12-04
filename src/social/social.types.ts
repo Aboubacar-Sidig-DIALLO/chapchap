@@ -165,6 +165,8 @@ export interface ScheduledGroupCall {
   title: string | null;
   /** Ses détails, en quelques lignes ; `null` s'il n'en a pas. */
   description: string | null;
+  /** Ses détails de vive voix, à la place de l'écrit ; `null` s'il n'en a pas. */
+  voice: GroupVoiceDescription | null;
 }
 
 /**
