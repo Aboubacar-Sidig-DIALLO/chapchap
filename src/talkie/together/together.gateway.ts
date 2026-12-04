@@ -24,7 +24,9 @@ import {
   rightsIn,
 } from '../../social/conversation-access.service';
 import { isCutOff, restrictionError } from '../../social/group-rights';
+import { SocialGateway } from '../../social/social.gateway';
 import { userRoom } from '../../social/social.utils';
+import { recipientsOf, targetForOthers } from '../../chat/message-audience';
 import { TalkieService } from '../talkie.service';
 import { END_GRACE_MS, MAX_PAUSE_MS } from './together.constants';
 import { TogetherService, type Listening } from './together.service';
@@ -114,6 +116,7 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
     private readonly conversationAccess: ConversationAccessService,
     private readonly quietMode: QuietModeService,
     private readonly attachmentsService: AttachmentsService,
+    private readonly socialGateway: SocialGateway,
   ) {}
 
   onModuleDestroy() {
@@ -284,22 +287,51 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
     return this.release(client, messageId);
   }
 
-  /** Arrête l'écoute pour tous : celui qui l'a lancée, ou un modérateur du groupe. */
-  @SubscribeMessage('together:stop')
-  handleStop(@ConnectedSocket() client: TogetherSocket) {
-    const listening = this.controlled(client);
-    if (listening) {
-      this.finish(client.data.conversation.key, listening.id, 'stopped');
+  /**
+   * L'émetteur annule l'écoute : elle s'arrête pour tous, et son vocal
+   * disparaît de la conversation, fichier compris — comme jamais envoyé.
+   */
+  @SubscribeMessage('together:cancel')
+  handleCancel(@ConnectedSocket() client: TogetherSocket): MessageActionAck {
+    const listening = this.ownListening(client);
+    if (!listening) {
+      return {
+        ok: false,
+        error: "Seul l'émetteur du vocal peut annuler l'écoute",
+      };
     }
+
+    const { user, conversation } = client.data;
+    this.finish(conversation.key, listening.id, 'cancelled');
+
+    const withdrawn = this.chatService
+      .find(conversation.key)
+      ?.withdrawPremiere(listening.messageId, user);
+    // Déjà disparu (expiré, supprimé) : l'écoute est annulée, c'est l'essentiel.
+    if (!withdrawn?.ok) return { ok: true };
+
+    void this.attachmentsService.discard(withdrawn.attachments);
+    this.server
+      .to(conversation.key)
+      .emit('message:unsent', { messageId: listening.messageId });
+    // Ceux qui n'ont pas la conversation ouverte : la pastille se décompte.
+    const target = targetForOthers(conversation, user.id);
+    if (target) {
+      this.socialGateway.notifyMessageRemoved(
+        recipientsOf(conversation, user.id),
+        { conversation: target, messageId: listening.messageId },
+      );
+    }
+    return { ok: true };
   }
 
   /**
-   * Met en pause ou reprend pour tous (mêmes droits que l'arrêt) : la
-   * nouvelle horloge partagée arrive à chacun, qui s'y cale.
+   * Met en pause ou reprend pour tous — seul l'émetteur du vocal pilote sa
+   * lecture : la nouvelle horloge partagée arrive à chacun, qui s'y cale.
    */
   @SubscribeMessage('together:toggle-pause')
   handleTogglePause(@ConnectedSocket() client: TogetherSocket) {
-    const listening = this.controlled(client);
+    const listening = this.ownListening(client);
     if (!listening || !this.together.togglePause(listening)) return;
 
     this.announceUpdate(client.data.conversation.key, listening);
@@ -307,7 +339,7 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
 
   /**
    * Place le vocal ailleurs pour tous (revenir en arrière, sauter un
-   * passage) — mêmes droits que la pause ; la pause est conservée.
+   * passage) — seul l'émetteur du vocal ; la pause est conservée.
    */
   @SubscribeMessage('together:seek')
   handleSeek(
@@ -317,7 +349,7 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
     const { atMs } = (payload ?? {}) as Record<string, unknown>;
     if (typeof atMs !== 'number' || !Number.isFinite(atMs)) return;
 
-    const listening = this.controlled(client);
+    const listening = this.ownListening(client);
     if (!listening || !this.together.seek(listening, atMs)) return;
 
     this.announceUpdate(client.data.conversation.key, listening);
@@ -333,18 +365,13 @@ export class TogetherGateway implements OnGatewayConnection, OnModuleDestroy {
   }
 
   /**
-   * L'écoute en cours, si cette connexion la pilote : celui qui l'a lancée,
-   * ou un modérateur du groupe ; `null` sinon.
+   * L'écoute en cours, si c'est celle de l'émetteur du vocal : lui seul
+   * l'a lancée, lui seul la pilote (pause, reprise, retour) ou l'annule.
    */
-  private controlled(client: TogetherSocket): Listening | null {
+  private ownListening(client: TogetherSocket): Listening | null {
     const { user, conversation } = client.data;
     const listening = this.together.current(conversation.key);
-    if (!listening) return null;
-
-    const canControl =
-      listening.by.id === user.id ||
-      rightsIn(conversation, user.id)?.moderate === true;
-    return canControl ? listening : null;
+    return listening?.by.id === user.id ? listening : null;
   }
 
   /**

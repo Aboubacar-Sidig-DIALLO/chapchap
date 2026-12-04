@@ -30,8 +30,11 @@ export interface TogetherReactionEvent {
 
 export interface TogetherEndedEvent {
   id: string;
-  /** `finished` : le vocal est allé au bout ; `stopped` : arrêtée pour tous. */
-  reason: 'finished' | 'stopped';
+  /**
+   * `finished` : le vocal est allé au bout (ou la pause s'est éternisée) ;
+   * `cancelled` : son émetteur l'a annulée, et le vocal a été retiré.
+   */
+  reason: 'finished' | 'cancelled';
 }
 
 /** Réponse à un lancement ; refusé, la raison est prête à afficher. */

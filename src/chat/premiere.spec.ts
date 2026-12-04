@@ -82,6 +82,31 @@ describe('Vocal à écouter ensemble', () => {
     expect(store.releasePremiere('m1', alice)).toMatchObject({ ok: false });
   });
 
+  it('se retire par son auteur seul, même déjà entendu, fichier compris', () => {
+    const store = new ConversationStore();
+    sendPremiere(store);
+    store.releasePremiere('m1', alice);
+    store.markListened('m1', bob);
+
+    expect(store.withdrawPremiere('m1', bob)).toMatchObject({ ok: false });
+    expect(store.withdrawPremiere('m1', alice)).toEqual({
+      ok: true,
+      attachments: [voice],
+    });
+    expect(store.find('m1')).toBeUndefined();
+    expect(store.withdrawPremiere('m1', alice)).toMatchObject({ ok: false });
+  });
+
+  it('ne retire pas un vocal ordinaire par ce chemin', () => {
+    const store = new ConversationStore();
+    store.addMessage(
+      { id: 'm2', author: alice, content: '', attachments: [voice], createdAt },
+      { recipientIds: [bob.id] },
+    );
+    expect(store.withdrawPremiere('m2', alice)).toMatchObject({ ok: false });
+    expect(store.find('m2')).toBeDefined();
+  });
+
   it('ne se complète pas', () => {
     const store = new ConversationStore();
     sendPremiere(store);

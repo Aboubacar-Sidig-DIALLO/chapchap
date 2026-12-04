@@ -606,6 +606,27 @@ export class ConversationStore {
   }
 
   /**
+   * L'auteur annule l'écoute ensemble de son vocal : le message disparaît
+   * sans laisser de trace, même déjà entendu (c'est l'écoute qu'il retire).
+   * Réservé aux vocaux « à écouter ensemble ». Renvoie ses pièces jointes, à effacer.
+   */
+  withdrawPremiere(
+    messageId: string,
+    author: ChatUser,
+  ): AuthorChange<{ attachments: Attachment[] }> {
+    const message = this.find(messageId);
+    if (!message?.premiere || message.deletedBy) {
+      return { ok: false, error: 'Ce vocal a déjà disparu' };
+    }
+    if (message.author.id !== author.id) return { ok: false, error: NOT_YOURS };
+
+    const attachments = this.attachmentsOf(message);
+    this.messages = this.messages.filter((item) => item.id !== messageId);
+    this.forgetSecrets(messageId);
+    return { ok: true, attachments };
+  }
+
+  /**
    * L'auteur retire une pièce jointe (photo, fichier, vocal) de son message,
    * tant que personne d'autre ne l'a vu. S'il ne reste plus rien, le message
    * disparaît (`message: null`).
