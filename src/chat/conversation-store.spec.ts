@@ -281,15 +281,29 @@ describe('ConversationStore (vue unique)', () => {
       ok: true,
       content: '',
       attachments: [voice],
-      isExhausted: false,
+      isAuthor: false,
     });
     expect(store.openViewOnce('m1', bob).ok).toBe(false);
-    // Le dernier destinataire l'ouvre : le serveur l'oublie.
-    expect(store.openViewOnce('m1', carol)).toMatchObject({
-      ok: true,
-      isExhausted: true,
-    });
+    expect(store.openViewOnce('m1', carol)).toMatchObject({ ok: true });
     expect(store.find('m1')?.viewOnce?.openedBy).toEqual([bob, carol]);
+  });
+
+  it('son auteur le rouvre à volonté, même après tous ses destinataires, sans que cela compte', () => {
+    const store = new ConversationStore();
+    sendOnce(store);
+
+    expect(store.openViewOnce('m1', alice)).toEqual({
+      ok: true,
+      content: '',
+      attachments: [voice],
+      isAuthor: true,
+    });
+    store.openViewOnce('m1', bob);
+    expect(store.openViewOnce('m1', alice)).toMatchObject({
+      ok: true,
+      attachments: [voice],
+    });
+    expect(store.find('m1')?.viewOnce?.openedBy).toEqual([bob]);
   });
 
   it('un texte : annoncé sans jamais être diffusé, remis une fois à l’ouverture', () => {
@@ -312,17 +326,30 @@ describe('ConversationStore (vue unique)', () => {
       ok: true,
       content: 'Le code est 4821',
       attachments: [],
-      isExhausted: true,
+      isAuthor: false,
     });
     expect(store.openViewOnce('m1', bob).ok).toBe(false);
+    // Son auteur, lui, le relit encore.
+    expect(store.openViewOnce('m1', alice)).toMatchObject({
+      ok: true,
+      content: 'Le code est 4821',
+    });
   });
 
-  it('refuse son auteur et ceux à qui il n’était pas destiné', () => {
+  it('refuse ceux à qui il n’était pas destiné', () => {
     const store = new ConversationStore();
     sendOnce(store);
 
-    expect(store.openViewOnce('m1', alice).ok).toBe(false);
     expect(store.openViewOnce('m1', carol).ok).toBe(false);
+  });
+
+  it('expiré ou retiré, même son auteur ne peut plus l’ouvrir', () => {
+    const store = new ConversationStore();
+    sendOnce(store);
+
+    store.pruneExpired(sentAt + UNSEEN_MESSAGE_TTL_MS);
+
+    expect(store.openViewOnce('m1', alice).ok).toBe(false);
   });
 
   it('ouvert, il est vu : son auteur ne peut plus le retirer', () => {

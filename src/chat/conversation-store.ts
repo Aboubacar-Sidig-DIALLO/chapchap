@@ -64,7 +64,7 @@ interface ViewOnceSecret {
   content: string;
   /** Les vraies pièces jointes, jamais diffusées. */
   attachments: Attachment[];
-  /** Ceux qui peuvent l'ouvrir (une fois) : les membres, sauf son auteur, à l'envoi. */
+  /** Ceux qui peuvent l'ouvrir (une fois) : les membres, sauf son auteur (sans limite), à l'envoi. */
   recipientIds: ReadonlySet<string>;
 }
 
@@ -106,8 +106,8 @@ export type ViewOnceOpening =
       /** Son texte (vide pour des pièces jointes). */
       content: string;
       attachments: Attachment[];
-      /** Tous les destinataires l'ont ouvert : ses fichiers n'ont plus de raison d'être. */
-      isExhausted: boolean;
+      /** Son auteur le rouvre : rien n'est compté, rien n'est annoncé aux autres. */
+      isAuthor: boolean;
     }
   | { ok: false; error: string };
 
@@ -411,9 +411,10 @@ export class ConversationStore {
   }
 
   /**
-   * Un destinataire ouvre un message à vue unique : il reçoit son texte ou
-   * ses pièces jointes, et c'est la seule fois. Quand tous l'ont ouvert, le
-   * serveur l'oublie (`isExhausted`) : ses fichiers peuvent disparaître.
+   * Ouvre un message à vue unique. La restriction ne vaut que pour ses
+   * destinataires : chacun reçoit son texte ou ses pièces jointes une seule
+   * fois. Son auteur, lui, le rouvre à volonté, sans que cela compte comme
+   * une ouverture. Le contenu vit donc aussi longtemps que le message.
    */
   openViewOnce(messageId: string, user: ChatUser): ViewOnceOpening {
     const message = this.find(messageId);
@@ -421,8 +422,12 @@ export class ConversationStore {
     if (!message?.viewOnce || message.deletedBy || !secret) {
       return { ok: false, error: 'Ce contenu a déjà disparu' };
     }
+    const content = {
+      content: secret.content,
+      attachments: secret.attachments,
+    };
     if (message.author.id === user.id) {
-      return { ok: false, error: 'Seuls ses destinataires peuvent l’ouvrir' };
+      return { ok: true, ...content, isAuthor: true };
     }
     if (!secret.recipientIds.has(user.id)) {
       return {
@@ -436,16 +441,7 @@ export class ConversationStore {
     }
 
     openedBy.push(user);
-    const isExhausted = [...secret.recipientIds].every((id) =>
-      openedBy.some((item) => item.id === id),
-    );
-    if (isExhausted) this.viewOnceSecrets.delete(messageId);
-    return {
-      ok: true,
-      content: secret.content,
-      attachments: secret.attachments,
-      isExhausted,
-    };
+    return { ok: true, ...content, isAuthor: false };
   }
 
   /**

@@ -300,18 +300,6 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
     return this.find(ticket.attachmentId);
   }
 
-  /**
-   * Avance l'effacement de pièces jointes à dans `delayMs` au plus : le
-   * temps de finir les téléchargements en cours, pas davantage.
-   */
-  expireSoon(attachments: Attachment[], delayMs: number) {
-    const until = Date.now() + delayMs;
-    for (const { id } of attachments) {
-      const stored = this.attachments.get(id);
-      if (stored) stored.expiresAt = Math.min(stored.expiresAt, until);
-    }
-  }
-
   /** Efface tout de suite des pièces jointes (message supprimé) : métadonnées et fichiers. */
   async discard(attachments: Attachment[]) {
     for (const { id } of attachments) {

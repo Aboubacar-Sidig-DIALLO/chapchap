@@ -611,10 +611,11 @@ export class ChatGateway
   }
 
   /**
-   * Un destinataire ouvre un message à vue unique, une fois : il reçoit, à
-   * lui seul, son texte, ou de quoi télécharger ses pièces jointes pendant
-   * une minute.
-   * Tous l'ont ouvert : les fichiers sont effacés sitôt ce délai passé.
+   * Ouvre un message à vue unique : on reçoit, à soi seul, son texte, ou de
+   * quoi télécharger ses pièces jointes pendant une minute. Un destinataire
+   * ne l'ouvre qu'une fois, et tous l'apprennent ; son auteur le rouvre à
+   * volonté, sans que personne n'en soit averti. Les fichiers vivent et
+   * disparaissent avec le message.
    */
   @SubscribeMessage('view-once:open')
   async handleOpenViewOnce(
@@ -642,15 +643,11 @@ export class ChatGateway
       )}`,
       ...(attachment.voice && { voice: attachment.voice }),
     }));
-    if (opening.isExhausted) {
-      this.attachmentsService.expireSoon(
-        opening.attachments,
-        VIEW_ONCE_TICKET_TTL_MS,
-      );
+    if (!opening.isAuthor) {
+      this.server
+        .to(conversation.key)
+        .emit('view-once:opened', { messageId, user });
     }
-    this.server
-      .to(conversation.key)
-      .emit('view-once:opened', { messageId, user });
     return {
       ok: true,
       files,
