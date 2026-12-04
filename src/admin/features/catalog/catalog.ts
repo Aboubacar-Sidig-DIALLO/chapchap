@@ -61,7 +61,7 @@ export const catalogFeatures: FeatureDoc[] = [
     },
     technical: {
       overview: [
-        'Le contenu vit dans le **backend**, en TypeScript typé : un fichier par domaine dans `src/admin/features/catalog/`, agrégés par `src/admin/features/feature-catalog.ts`. Il est servi par deux routes du contrôleur d’administration, protégées comme les autres par `@Roles([\'admin\'])`.',
+        "Le contenu vit dans le **backend**, en TypeScript typé : un fichier par domaine dans `src/admin/features/catalog/`, agrégés par `src/admin/features/feature-catalog.ts`. Il est servi par deux routes du contrôleur d’administration, protégées comme les autres par `@Roles(['admin'])`.",
         'La liste ne renvoie que le résumé de chaque fiche (`FeatureSummary`) ; le détail complet (`FeatureDoc`) se charge à l’ouverture d’une fiche. Le front met les deux en cache pour la durée de la visite.',
         'Le contrat (`feature-catalog.types.ts`) est dupliqué côté front dans `src/features/admin/features-catalog/types.ts`, comme le reste de l’API d’administration.',
       ],
@@ -91,7 +91,7 @@ export const catalogFeatures: FeatureDoc[] = [
         },
       ],
       security: [
-        'Les deux routes héritent de `@Roles([\'admin\'])` posé sur `AdminController` : sans session administrateur, le serveur répond `401` ou `403`.',
+        "Les deux routes héritent de `@Roles(['admin'])` posé sur `AdminController` : sans session administrateur, le serveur répond `401` ou `403`.",
         'Le contenu n’est pas embarqué dans le code du front : les détails internes (sécurité, flux d’authentification) ne sont pas téléchargeables par un visiteur.',
         'Le slug est validé par `featureSlugSchema` (kebab-case, 100 caractères au plus) avant toute recherche.',
         'Le front n’interprète que `code` et **gras** dans les textes, sans HTML : une fiche ne peut rien injecter dans la page.',
@@ -117,7 +117,8 @@ export const catalogFeatures: FeatureDoc[] = [
             'Le typage impose la même structure à toutes les fiches, le test vérifie leurs références, et la revue de code couvre la documentation avec le code. Une base aurait permis l’édition en ligne, mais au prix d’une documentation qui dérive du code.',
         },
         {
-          choice: 'Servi par l’API d’administration plutôt qu’embarqué dans le front.',
+          choice:
+            'Servi par l’API d’administration plutôt qu’embarqué dans le front.',
           reason:
             'Un fichier du bundle Next.js est téléchargeable par n’importe qui ; les fiches décrivent la sécurité interne et doivent rester derrière le contrôle de rôle du serveur.',
         },

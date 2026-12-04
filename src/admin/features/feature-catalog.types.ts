@@ -185,7 +185,14 @@ export interface FeatureDoc {
 /** Une fiche dans la liste : de quoi la trouver et la reconnaître. */
 export type FeatureSummary = Pick<
   FeatureDoc,
-  'slug' | 'title' | 'category' | 'summary' | 'status' | 'since' | 'audience' | 'tags'
+  | 'slug'
+  | 'title'
+  | 'category'
+  | 'summary'
+  | 'status'
+  | 'since'
+  | 'audience'
+  | 'tags'
 >;
 
 /** Réponse de `GET /admin/features`. */
