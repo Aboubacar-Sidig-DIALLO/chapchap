@@ -64,6 +64,38 @@ describe('parseMessageDraft (message important)', () => {
   });
 });
 
+describe('parseMessageDraft (vue unique)', () => {
+  it('accepte un texte seul ou des pièces jointes seules', () => {
+    expect(
+      parseMessageDraft({ content: 'Secret', viewOnce: true }, resolve),
+    ).toMatchObject({ ok: true, viewOnce: true, content: 'Secret' });
+    expect(
+      parseMessageDraft({ attachmentIds: ['p1'], viewOnce: true }, resolve),
+    ).toMatchObject({ ok: true, viewOnce: true });
+  });
+
+  it('refuse un texte accompagné de pièces jointes, ou un message vide', () => {
+    expect(
+      parseMessageDraft(
+        { content: 'Regarde', attachmentIds: ['p1'], viewOnce: true },
+        resolve,
+      ).ok,
+    ).toBe(false);
+    expect(
+      parseMessageDraft({ content: '   ', viewOnce: true }, resolve).ok,
+    ).toBe(false);
+  });
+
+  it('refuse un texte à vue unique marqué important', () => {
+    expect(
+      parseMessageDraft(
+        { content: 'Secret', viewOnce: true, important: true },
+        resolve,
+      ).ok,
+    ).toBe(false);
+  });
+});
+
 describe('Notification d’un message important', () => {
   it('le dit, sans rien changer d’autre', () => {
     const preview = messagePreview({ attachments: [voice], important: true });

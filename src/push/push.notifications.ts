@@ -50,6 +50,7 @@ export function messagePreview(
 }
 
 const VIEW_ONCE_LABELS: Record<ViewOnceKind, string> = {
+  text: '💬 Message à vue unique',
   voice: '🎙️ Vocal à écoute unique',
   image: '📷 Photo à vue unique',
   video: '🎬 Vidéo à vue unique',

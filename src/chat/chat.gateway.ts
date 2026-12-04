@@ -612,7 +612,8 @@ export class ChatGateway
 
   /**
    * Un destinataire ouvre un message à vue unique, une fois : il reçoit, à
-   * lui seul, de quoi télécharger ses pièces jointes pendant une minute.
+   * lui seul, son texte, ou de quoi télécharger ses pièces jointes pendant
+   * une minute.
    * Tous l'ont ouvert : les fichiers sont effacés sitôt ce délai passé.
    */
   @SubscribeMessage('view-once:open')
@@ -650,7 +651,11 @@ export class ChatGateway
     this.server
       .to(conversation.key)
       .emit('view-once:opened', { messageId, user });
-    return { ok: true, files };
+    return {
+      ok: true,
+      files,
+      ...(opening.content && { text: opening.content }),
+    };
   }
 
   /**

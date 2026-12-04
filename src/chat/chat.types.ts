@@ -82,8 +82,9 @@ export interface ChatMessage {
   /** Date ISO 8601 de la dernière modification par son auteur (texte corrigé, pièce jointe retirée). */
   editedAt?: string;
   /**
-   * Vue unique : ses pièces jointes ne sont pas diffusées (`attachments` est
-   * vide), seulement annoncées ; chaque destinataire les ouvre une fois.
+   * Vue unique : son texte ou ses pièces jointes ne sont pas diffusés
+   * (`content` et `attachments` sont vides), seulement annoncés ; chaque
+   * destinataire l'ouvre une fois.
    */
   viewOnce?: ViewOnce;
   /**
@@ -176,8 +177,11 @@ export interface CountdownEvent {
   countdown: MessageCountdown;
 }
 
-/** Genre d'une pièce jointe à vue unique, seule chose qu'on en sait avant de l'ouvrir. */
-export type ViewOnceKind = 'voice' | 'image' | 'video' | 'file';
+/** Genre d'un contenu à vue unique (un texte ou une pièce jointe), seule chose qu'on en sait avant de l'ouvrir. */
+export type ViewOnceKind = 'text' | ViewOnceFileKind;
+
+/** Genre d'une pièce jointe à vue unique. */
+export type ViewOnceFileKind = 'voice' | 'image' | 'video' | 'file';
 
 export interface ViewOnceItem {
   kind: ViewOnceKind;
@@ -193,7 +197,7 @@ export interface ViewOnce {
 
 /** Une pièce jointe à vue unique, remise à celui qui l'ouvre, et à lui seul. */
 export interface ViewOnceFile {
-  kind: ViewOnceKind;
+  kind: ViewOnceFileKind;
   name: string;
   mimeType: string;
   /** Chemin relatif à l'API, valable une minute : `/attachments/once/<ticket>`. */
@@ -202,8 +206,10 @@ export interface ViewOnceFile {
   voice?: VoiceMetadata;
 }
 
+/** Ouverture d'un message à vue unique : son texte, ou ses fichiers, pour cette fois seulement. */
 export type ViewOnceOpenAck =
-  { ok: true; files: ViewOnceFile[] } | { ok: false; error: string };
+  | { ok: true; files: ViewOnceFile[]; text?: string }
+  | { ok: false; error: string };
 
 export interface ViewOnceOpenedEvent {
   messageId: string;
@@ -256,7 +262,7 @@ export interface SendMessagePayload {
   content: string;
   /** Ids obtenus via `POST /attachments`. */
   attachmentIds?: string[];
-  /** Pièces jointes à vue unique (le message ne contient alors pas de texte). */
+  /** Vue unique : un texte seul, ou des pièces jointes seules. */
   viewOnce?: boolean;
   /** Marqué important (vérifié par le serveur : un texte ou un vocal, jamais à vue unique). */
   important?: boolean;

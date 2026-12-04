@@ -36,7 +36,7 @@ export type DraftParsing =
 
 /**
  * Les règles d'un message, communes à l'envoi immédiat et à l'envoi
- * programmé : longueur, vue unique (pièces jointes seules), « important »
+ * programmé : longueur, vue unique (un texte ou des pièces jointes), « important »
  * (un texte ou un vocal, jamais à vue unique), écoute ensemble (un vocal seul,
  * jamais à vue unique), nombre et existence des pièces jointes, et jamais de
  * message vide.
@@ -56,10 +56,12 @@ export function parseMessageDraft(
   if (content.length > MAX_MESSAGE_LENGTH) {
     return { ok: false, error: 'Message trop long' };
   }
-  if (viewOnce && (content || attachmentIds.length === 0)) {
+  // Un texte ou des pièces jointes, jamais les deux : ils ne s'ouvrent pas de la même façon.
+  if (viewOnce && Boolean(content) === attachmentIds.length > 0) {
     return {
       ok: false,
-      error: 'Un message à vue unique ne contient que des pièces jointes',
+      error:
+        'Un message à vue unique contient un texte ou des pièces jointes, pas les deux',
     };
   }
   if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {

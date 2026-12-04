@@ -19,7 +19,7 @@ import {
   type RoundTableRequest,
   toAnswer,
 } from './round-table';
-import { toViewOnceItem } from './view-once';
+import { viewOnceItems } from './view-once';
 
 const HISTORY_LIMIT = 200;
 
@@ -60,6 +60,8 @@ export type NewMessage = Omit<
 
 /** Ce que le serveur garde pour lui d'un message à vue unique. */
 interface ViewOnceSecret {
+  /** Le vrai texte, jamais diffusé (vide pour des pièces jointes). */
+  content: string;
   /** Les vraies pièces jointes, jamais diffusées. */
   attachments: Attachment[];
   /** Ceux qui peuvent l'ouvrir (une fois) : les membres, sauf son auteur, à l'envoi. */
@@ -80,8 +82,8 @@ interface NewMessageOptions {
   /** Ceux qui doivent le voir (les membres à l'envoi) ; son auteur en est écarté. */
   recipientIds: readonly string[];
   /**
-   * Vue unique : chaque destinataire l'ouvrira une fois. Ses pièces jointes
-   * restent alors ici, seule leur annonce est diffusée.
+   * Vue unique : chaque destinataire l'ouvrira une fois. Son texte ou ses
+   * pièces jointes restent alors ici, seule leur annonce est diffusée.
    */
   viewOnce?: boolean;
   /**
@@ -101,6 +103,8 @@ export type RoundTableAnswering =
 export type ViewOnceOpening =
   | {
       ok: true;
+      /** Son texte (vide pour des pièces jointes). */
+      content: string;
       attachments: Attachment[];
       /** Tous les destinataires l'ont ouvert : ses fichiers n'ont plus de raison d'être. */
       isExhausted: boolean;
@@ -114,7 +118,7 @@ export type ViewOnceOpening =
  */
 export class ConversationStore {
   private messages: ChatMessage[] = [];
-  /** Pièces jointes des messages à vue unique, par id de message. */
+  /** Texte ou pièces jointes des messages à vue unique, par id de message. */
   private readonly viewOnceSecrets = new Map<string, ViewOnceSecret>();
   /** Fichier des vocaux à écouter ensemble, pas encore lancés, par id de message. */
   private readonly premiereSecrets = new Map<string, Attachment[]>();
@@ -256,9 +260,10 @@ export class ConversationStore {
     const message: ChatMessage = {
       ...input,
       ...(viewOnce && {
+        content: '',
         attachments: [],
         viewOnce: {
-          items: input.attachments.map(toViewOnceItem),
+          items: viewOnceItems(input.content, input.attachments),
           openedBy: [],
         },
       }),
@@ -278,6 +283,7 @@ export class ConversationStore {
     this.messages.push(message);
     if (viewOnce) {
       this.viewOnceSecrets.set(message.id, {
+        content: input.content,
         attachments: input.attachments,
         recipientIds: new Set(waitingFor),
       });
@@ -405,9 +411,9 @@ export class ConversationStore {
   }
 
   /**
-   * Un destinataire ouvre un message à vue unique : il reçoit ses pièces
-   * jointes, et c'est la seule fois. Quand tous l'ont ouvert, le serveur
-   * l'oublie (`isExhausted`) : ses fichiers peuvent disparaître.
+   * Un destinataire ouvre un message à vue unique : il reçoit son texte ou
+   * ses pièces jointes, et c'est la seule fois. Quand tous l'ont ouvert, le
+   * serveur l'oublie (`isExhausted`) : ses fichiers peuvent disparaître.
    */
   openViewOnce(messageId: string, user: ChatUser): ViewOnceOpening {
     const message = this.find(messageId);
@@ -434,7 +440,12 @@ export class ConversationStore {
       openedBy.some((item) => item.id === id),
     );
     if (isExhausted) this.viewOnceSecrets.delete(messageId);
-    return { ok: true, attachments: secret.attachments, isExhausted };
+    return {
+      ok: true,
+      content: secret.content,
+      attachments: secret.attachments,
+      isExhausted,
+    };
   }
 
   /**

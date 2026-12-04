@@ -1,12 +1,13 @@
 import type { Attachment } from '../attachments/attachment.types';
-import type { ViewOnceItem, ViewOnceKind } from './chat.types';
+import type { ViewOnceFileKind, ViewOnceItem } from './chat.types';
 
 /**
- * Vue unique : un vocal, une photo, une vidéo ou un fichier que chaque
- * destinataire n'ouvre qu'une fois. Son contenu ne circule jamais avec le
- * message : seule l'annonce de ce qu'il contient (« Vocal · 0:12 ») est
- * diffusée, et le fichier n'est remis qu'à l'ouverture, par un ticket à
- * usage court (voir `AttachmentsService.issueTicket`).
+ * Vue unique : un texte, un vocal, une photo, une vidéo ou un fichier que
+ * chaque destinataire n'ouvre qu'une fois. Son contenu ne circule jamais avec
+ * le message : seule l'annonce de ce qu'il contient (« Vocal · 0:12 ») est
+ * diffusée. Le texte n'est remis qu'à l'ouverture, dans la réponse à celui
+ * qui l'ouvre ; un fichier, par un ticket à usage court (voir
+ * `AttachmentsService.issueTicket`).
  */
 
 /**
@@ -24,7 +25,7 @@ const PLAYABLE_VIDEO_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** Ce qu'est une pièce jointe, vue de l'extérieur (rien de son contenu). */
-export function viewOnceKind(attachment: Attachment): ViewOnceKind {
+export function viewOnceKind(attachment: Attachment): ViewOnceFileKind {
   if (attachment.voice || attachment.mimeType.startsWith('audio/')) {
     return 'voice';
   }
@@ -39,4 +40,15 @@ export function toViewOnceItem(attachment: Attachment): ViewOnceItem {
   return attachment.voice
     ? { kind, durationMs: attachment.voice.durationMs }
     : { kind };
+}
+
+/**
+ * L'annonce publique d'un message à vue unique : « un texte » (jamais sa
+ * longueur), ou ses pièces jointes.
+ */
+export function viewOnceItems(
+  content: string,
+  attachments: Attachment[],
+): ViewOnceItem[] {
+  return content ? [{ kind: 'text' }] : attachments.map(toViewOnceItem);
 }

@@ -279,6 +279,7 @@ describe('ConversationStore (vue unique)', () => {
 
     expect(store.openViewOnce('m1', bob)).toEqual({
       ok: true,
+      content: '',
       attachments: [voice],
       isExhausted: false,
     });
@@ -289,6 +290,31 @@ describe('ConversationStore (vue unique)', () => {
       isExhausted: true,
     });
     expect(store.find('m1')?.viewOnce?.openedBy).toEqual([bob, carol]);
+  });
+
+  it('un texte : annoncé sans jamais être diffusé, remis une fois à l’ouverture', () => {
+    const store = new ConversationStore();
+    const { message } = store.addMessage(
+      {
+        id: 'm1',
+        author: alice,
+        content: 'Le code est 4821',
+        attachments: [],
+        createdAt,
+      },
+      { recipientIds: [bob.id], viewOnce: true },
+    );
+
+    expect(message.content).toBe('');
+    expect(message.viewOnce?.items).toEqual([{ kind: 'text' }]);
+    expect(JSON.stringify(store.getHistory())).not.toContain('4821');
+    expect(store.openViewOnce('m1', bob)).toEqual({
+      ok: true,
+      content: 'Le code est 4821',
+      attachments: [],
+      isExhausted: true,
+    });
+    expect(store.openViewOnce('m1', bob).ok).toBe(false);
   });
 
   it('refuse son auteur et ceux à qui il n’était pas destiné', () => {
