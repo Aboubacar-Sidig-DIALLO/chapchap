@@ -3,13 +3,20 @@ import {
   Delete,
   Get,
   HttpCode,
+  NotFoundException,
   Param,
   Query,
 } from '@nestjs/common';
 import { Roles } from '@thallesp/nestjs-better-auth';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import type { KnownDeviceView } from '../auth/known-devices/known-device-view';
+import { findFeature, getFeatureCatalog } from './features/feature-catalog';
+import type {
+  FeatureCatalog,
+  FeatureDoc,
+} from './features/feature-catalog.types';
 import {
+  featureSlugSchema,
   idParamSchema,
   type ListUsersQuery,
   listUsersQuerySchema,
@@ -46,6 +53,28 @@ export class AdminController {
     @Query(new ZodValidationPipe(listUsersQuerySchema)) query: ListUsersQuery,
   ): Promise<AdminUserPage> {
     return this.adminService.listUsers(query);
+  }
+
+  /**
+   * `GET /admin/features` : l'annuaire des fonctionnalités (domaines et
+   * résumé de chaque fiche). Réservé aux administrateurs : les fiches
+   * détaillent le fonctionnement interne, sécurité comprise.
+   */
+  @Get('features')
+  featureCatalog(): FeatureCatalog {
+    return getFeatureCatalog();
+  }
+
+  /** `GET /admin/features/:slug` : une fiche complète. */
+  @Get('features/:slug')
+  feature(
+    @Param('slug', new ZodValidationPipe(featureSlugSchema)) slug: string,
+  ): FeatureDoc {
+    const feature = findFeature(slug);
+    if (!feature) {
+      throw new NotFoundException('Cette fonctionnalité n’est pas documentée.');
+    }
+    return feature;
   }
 
   /** `GET /admin/users/:userId/trusted-devices` : ses appareils de confiance. */

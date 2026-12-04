@@ -18,3 +18,9 @@ export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
 
 /** Identifiant de compte ou d'appareil, dans l'URL. */
 export const idParamSchema = z.string().trim().min(1).max(128);
+
+/** Slug d'une fiche de l'annuaire des fonctionnalités, dans l'URL. */
+export const featureSlugSchema = z
+  .string()
+  .max(100, 'Fiche inconnue.')
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'Fiche inconnue.');
