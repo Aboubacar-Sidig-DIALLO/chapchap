@@ -57,14 +57,16 @@ interface CallHistory {
 /**
  * L'appel d'une conversation : qui y est, avec quel média, et son histoire.
  *
- * Entre amis, c'est un appel à deux : l'un appelle, l'autre répond ou refuse,
- * et il prend fin dès que l'un des deux raccroche. En groupe, c'est un direct
- * ouvert : chacun entre et sort quand il veut, le dernier à partir le clôt.
- * Le propriétaire et les administrateurs peuvent en retirer quelqu'un : il
- * n'y revient pas de lui-même tant qu'il dure, mais eux peuvent l'y rajouter.
- * Ils peuvent aussi y organiser la parole : une seule personne parle à la fois.
- * Le simple membre qui a lancé l'appel en est l'hôte : en leur absence, il
- * le gère à leur place (parole, micros, retraits).
+ * Entre amis, c'est d'abord un appel à deux : l'un appelle, l'autre répond ou
+ * refuse, et il prend fin dès que l'un des deux raccroche. Dès qu'on y invite
+ * quelqu'un d'autre (ami ou non), il s'élargit : maillage ouvert, sans créer
+ * de groupe ni d'amitié — les invités n'y restent que le temps de l'appel.
+ * En groupe, c'est un direct ouvert : chacun entre et sort quand il veut, le
+ * dernier à partir le clôt. Le propriétaire et les administrateurs peuvent en
+ * retirer quelqu'un : il n'y revient pas de lui-même tant qu'il dure, mais eux
+ * peuvent l'y rajouter. Ils peuvent aussi y organiser la parole : une seule
+ * personne parle à la fois. Le simple membre qui a lancé l'appel en est
+ * l'hôte : en leur absence, il le gère à leur place (parole, micros, retraits).
  */
 export class CallRoom {
   private readonly participants = new Map<string, StoredParticipant>();
@@ -84,6 +86,14 @@ export class CallRoom {
   private readonly rungAt = new Map<string, number>();
   /** Tour de parole, s'il est activé : seul l'orateur peut ouvrir son micro. */
   private floor: SpeakingFloor | null = null;
+  /**
+   * Invités d'un appel entre amis : autorisés à y entrer sans être dans la
+   * conversation (pas d'amitié créée, pas de groupe). Une fois non vide, l'appel
+   * s'élargit (`isMultiparty`).
+   */
+  private readonly inviteeIds = new Set<string>();
+  /** Appel entre amis élargi à plus de deux (après une invitation). */
+  private expanded = false;
 
   constructor(private current: Conversation) {}
 
@@ -106,6 +116,14 @@ export class CallRoom {
     return this.conversation.type === 'direct';
   }
 
+  /**
+   * Appel à plusieurs : groupe, ou appel entre amis élargi après invitation.
+   * Capacité, départs et micro à l'arrivée suivent alors les règles du direct.
+   */
+  get isMultiparty(): boolean {
+    return !this.isDirect || this.expanded;
+  }
+
   list(): CallParticipant[] {
     return [...this.participants.values()].map((participant) =>
       this.withRole(participant),
@@ -121,8 +139,17 @@ export class CallRoom {
     return participant && this.withRole(participant);
   }
 
-  /** Au moins un membre de la conversation est là : sans eux, les invités ne restent pas. */
+  /**
+   * Au moins un participant « de fond » est là : membre de la conversation,
+   * ou (en groupe) un compte non invité sans compte. Sans eux, les invités
+   * d'un appel entre amis / sans compte ne restent pas seuls.
+   */
   hasMembers(): boolean {
+    if (this.isDirect) {
+      return this.list().some((participant) =>
+        this.conversation.memberIds.includes(participant.user.id),
+      );
+    }
     return this.list().some((participant) => !participant.user.isGuest);
   }
 
@@ -134,8 +161,45 @@ export class CallRoom {
     return this.list().some((participant) => participant.user.id === userId);
   }
 
+  /** Invité à cet appel entre amis (sans être membre de la conversation). */
+  isInvitee(userId: string): boolean {
+    return this.inviteeIds.has(userId);
+  }
+
+  /** Peut rejoindre cet appel : membre de la conversation, ou invité. */
+  mayJoin(userId: string): boolean {
+    return this.conversation.memberIds.includes(userId) || this.isInvitee(userId);
+  }
+
+  /**
+   * Élargit un appel entre amis et y autorise ces personnes : elles n'entrent
+   * qu'en acceptant ; aucune amitié ni groupe n'est créé. Renvoie celles
+   * nouvellement ajoutées (déjà présentes ou membres : ignorées).
+   */
+  addInvitees(userIds: string[]): string[] {
+    if (!this.isDirect) return [];
+    const added: string[] = [];
+    for (const userId of userIds) {
+      if (
+        this.conversation.memberIds.includes(userId) ||
+        this.inviteeIds.has(userId)
+      ) {
+        continue;
+      }
+      this.inviteeIds.add(userId);
+      added.push(userId);
+    }
+    if (added.length > 0 || this.inviteeIds.size > 0) this.expanded = true;
+    return added;
+  }
+
+  /** Personnes invitées à cet appel entre amis (hors conversation). */
+  listInviteeIds(): string[] {
+    return [...this.inviteeIds];
+  }
+
   isFull(): boolean {
-    const capacity = this.isDirect ? 2 : MAX_GROUP_CALL_PARTICIPANTS;
+    const capacity = this.isMultiparty ? MAX_GROUP_CALL_PARTICIPANTS : 2;
     return this.participants.size >= capacity;
   }
 
@@ -143,10 +207,13 @@ export class CallRoom {
     return this.participants.size === 0;
   }
 
-  /** Entre amis : l'appelant attend encore la réponse de l'autre. */
+  /** Entre amis (pas encore élargi) : l'appelant attend encore la réponse. */
   isRinging(): boolean {
     return (
-      this.isDirect && this.participants.size === 1 && !this.history?.answeredAt
+      this.isDirect &&
+      !this.isMultiparty &&
+      this.participants.size === 1 &&
+      !this.history?.answeredAt
     );
   }
 
@@ -226,11 +293,11 @@ export class CallRoom {
   }
 
   /**
-   * Entre-t-on micro coupé, avec `present` personnes déjà là ? En groupe, à
-   * partir de {@link MUTED_ARRIVAL_FROM} ; jamais entre amis.
+   * Entre-t-on micro coupé, avec `present` personnes déjà là ? En appel à
+   * plusieurs, à partir de {@link MUTED_ARRIVAL_FROM} ; jamais à deux.
    */
   private arrivesMuted(present: number): boolean {
-    return !this.isDirect && present >= MUTED_ARRIVAL_FROM;
+    return this.isMultiparty && present >= MUTED_ARRIVAL_FROM;
   }
 
   /** `true` si le participant était dans l'appel. S'il avait la parole, elle passe au suivant. */
@@ -248,10 +315,10 @@ export class CallRoom {
 
   /**
    * Active le tour de parole (`by` : qui) : tous les micros se coupent, et
-   * la parole est libre jusqu'à la première demande. Jamais entre amis.
+   * la parole est libre jusqu'à la première demande. Jamais à deux.
    */
   enableFloor(by: ChatUser): boolean {
-    if (this.isDirect || this.floor) return false;
+    if (!this.isMultiparty || this.floor) return false;
     this.floor = new SpeakingFloor(by);
     this.silenceWhoMayNotTalk();
     return true;
@@ -475,8 +542,21 @@ export class CallService {
     return room && !room.isEmpty() ? room : null;
   }
 
+  /**
+   * La salle même encore vide : invitations adhoc en attente que l’hôte
+   * rejoigne, avant la première entrée.
+   */
+  lookup(key: string): CallRoom | null {
+    return this.rooms.get(key) ?? null;
+  }
+
   /** Oublie un appel terminé, pour ne rien garder inutilement en mémoire. */
   release(key: string) {
     if (this.rooms.get(key)?.isEmpty()) this.rooms.delete(key);
+  }
+
+  /** Efface une salle (ex. appel adhoc jamais rejoint, délai écoulé). */
+  discard(key: string) {
+    this.rooms.delete(key);
   }
 }

@@ -46,13 +46,20 @@ export function notifyNewMessage(
   if (!target) return;
 
   const recipientIds = recipientsOf(conversation, message.author.id);
+  const preview = messagePreview(message);
   const notice = {
     conversation: target,
     from: toPublicUser(message.author),
     messageId: message.id,
     expiresAt: message.expiresAt,
+    // Tonalité d'accueil : texte et vocal se distinguent, sans rien dévoiler.
+    kind:
+      preview.type === 'voice'
+        ? ('voice' as const)
+        : preview.type === 'text'
+          ? ('text' as const)
+          : ('other' as const),
   };
-  const preview = messagePreview(message);
   const mentionedIds = recipientIds.filter((id) => isMentioned(message, id));
 
   void socialGateway.notifyMessage(

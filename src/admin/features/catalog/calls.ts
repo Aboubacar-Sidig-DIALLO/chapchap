@@ -25,14 +25,14 @@ export const callsFeatures: FeatureDoc[] = [
     ],
     functional: {
       overview: [
-        'Chaque conversation a son appel. **Entre amis**, c’est un appel à deux : il sonne chez l’autre, qui répond ou refuse, et il prend fin pour les deux dès que l’un raccroche. **En groupe**, c’est un **direct** ouvert : chaque membre le rejoint ou le quitte librement, et il s’arrête quand plus aucun membre n’y est.',
-        'On entre toujours **micro ouvert et caméra éteinte** : la voix d’abord. La caméra s’allume ensuite d’un geste, et chacun peut envoyer des réactions emoji qui s’envolent de son orbe. En appel à deux, chacun ne voit que **l’autre** : son orbe seul au centre en audio ; dès qu’une caméra s’allume, l’autre occupe la scène et soi-même passe en vignette (toucher la vignette intervertit les deux, la vue principale peut passer en plein écran).',
+        'Chaque conversation a son appel. **Entre amis**, c’est d’abord un appel à deux : il sonne chez l’autre, qui répond ou refuse, et il prend fin pour les deux dès que l’un raccroche. Une fois décroché, chacun peut **ajouter des amis** à l’appel : il s’élargit le temps qu’il dure, **sans créer de groupe** et **sans amitié** entre l’invité et l’autre interlocuteur. On peut aussi **appeler plusieurs amis d’un coup** depuis l’accueil (`POST /call-invites/adhoc`) : salle éphémère `adhoc:…`, sans fil de messages, chacun sonne via un jeton. **En groupe**, c’est un **direct** ouvert : chaque membre le rejoint ou le quitte librement, et il s’arrête quand plus aucun membre n’y est.',
+        'On entre toujours **micro ouvert et caméra éteinte** : la voix d’abord. La caméra s’allume ensuite d’un geste, et chacun peut envoyer des réactions emoji qui s’envolent de son orbe. En appel à deux, chacun ne voit que **l’autre** : son orbe seul au centre en audio ; dès qu’une caméra s’allume, l’autre occupe la scène et soi-même passe en vignette (toucher la vignette intervertit les deux, la vue principale peut passer en plein écran). À plusieurs, la grille du direct s’affiche.',
         'Une fois lancé, l’appel ne dépend plus de la page : quitter la conversation pour aller ailleurs dans l’application le laisse continuer (son toujours joué, **mini-appel flottant** pour y revenir, couper son micro ou raccrocher). Un direct en cours s’annonce dans la conversation et sur l’accueil, où l’on peut le **rejoindre** d’un geste.',
       ],
       rules: [
-        'Lancer un appel (personne n’y est encore) exige le droit d’appeler dans la conversation (restriction `call` du groupe, groupe non verrouillé, amis non bloqués) ; rejoindre un appel déjà en cours exige seulement d’être membre.',
-        'Un appel entre amis accueille 2 personnes ; un direct de groupe au plus `MAX_GROUP_CALL_PARTICIPANTS` (8) personnes, invités externes compris.',
-        'Entre amis, sans réponse au bout de 30 secondes (`RING_TIMEOUT_MS`), l’appel cesse de sonner et prend fin ; un refus l’arrête aussitôt chez l’appelant.',
+        'Lancer un appel (personne n’y est encore) exige le droit d’appeler dans la conversation (restriction `call` du groupe, groupe non verrouillé, amis non bloqués) ; rejoindre un appel déjà en cours exige seulement d’être membre (ou invité d’un appel entre amis élargi).',
+        'Un appel entre amis accueille 2 personnes tant qu’il n’est pas élargi ; une fois élargi, ou en groupe, au plus `MAX_GROUP_CALL_PARTICIPANTS` (8) personnes. Les invités d’un appel entre amis passent par un jeton (`/call-invitees`), sans accès à la conversation privée.',
+        'Entre amis, sans réponse au bout de 30 secondes (`RING_TIMEOUT_MS`), l’appel cesse de sonner et prend fin ; un refus l’arrête aussitôt chez l’appelant. Élargi, il se termine quand plus aucun des deux interlocuteurs d’origine n’y est.',
         'Une même personne ne peut être dans l’appel qu’une fois : depuis un second onglet ou appareil, l’entrée est refusée (« Vous êtes déjà dans cet appel depuis un autre onglet ou appareil »), pour éviter l’écho.',
         'Le micro est indispensable pour entrer : s’il est refusé ou introuvable, l’entrée échoue avec une phrase qui explique pourquoi.',
         'Naviguer dans l’application ne coupe pas l’appel ; fermer ou recharger l’onglet, si : le navigateur demande alors confirmation.',
@@ -47,6 +47,24 @@ export const callsFeatures: FeatureDoc[] = [
             'L’ami reçoit la sonnerie (bandeau dans l’application, notification push si elle est fermée) et touche « Répondre ».',
             'La liaison s’établit ; chacun voit l’orbe de l’autre, qui s’anime avec sa voix. L’un allume sa caméra : l’autre le voit en grand, et lui-même en vignette.',
             'L’un raccroche : l’appel prend fin pour les deux, et sa trace apparaît dans la conversation.',
+          ],
+        },
+        {
+          title: 'Ajouter quelqu’un à un appel entre amis',
+          steps: [
+            'Une fois l’appel décroché, l’un des deux touche « Ajouter » et coche des amis.',
+            'Ceux-ci reçoivent une sonnerie (« vous invite à rejoindre son appel ») et ouvrent `/appel-invite/<jeton>`.',
+            'Ils rejoignent l’appel : la grille à plusieurs s’affiche ; aucun groupe ni amitié n’est créé avec l’autre interlocuteur.',
+            'Quand les deux interlocuteurs d’origine ont quitté, l’appel prend fin pour tous.',
+          ],
+        },
+        {
+          title: 'Appeler plusieurs amis d’un coup',
+          steps: [
+            'Sur l’accueil, dès deux amis joignables, l’utilisateur touche « Appeler », coche au moins deux amis, puis lance.',
+            'Chacun reçoit une sonnerie et un jeton `/appel-invite/<jeton>` ; l’hôte entre aussitôt dans la même salle éphémère.',
+            'La grille à plusieurs s’affiche ; aucun groupe ni conversation n’est créé.',
+            'L’hôte peut toucher « Ajouter » pour faire sonner d’autres amis. Quand il part, l’appel prend fin pour tous.',
           ],
         },
         {
@@ -72,7 +90,20 @@ export const callsFeatures: FeatureDoc[] = [
         'Le son et l’image passent **directement d’un navigateur à l’autre** (WebRTC, maillage : une liaison par autre participant). Le serveur ne fait que tenir la liste des participants, en mémoire, et relayer les messages de mise en relation (offres, réponses, candidats ICE) entre participants du même appel, sans jamais les inspecter.',
         'La signalisation des membres passe par la connexion Socket.IO du chat (espace principal, session et accès à la conversation vérifiés par ses middlewares) ; l’accueil (appel en cours, sonnerie, refus) passe par l’espace `/social`. Les serveurs ICE sont un STUN public par défaut, ou la liste JSON de `NEXT_PUBLIC_ICE_SERVERS` (pour un TURN derrière un pare-feu strict).',
       ],
-      endpoints: [],
+      endpoints: [
+        {
+          method: 'POST',
+          path: '/call-invites/adhoc',
+          description:
+            'Session requise : lance un appel à plusieurs amis `{ friendIds }` (2 à `MAX_CALL_INVITEES`), sans groupe ; renvoie `{ token, title }` pour l’hôte et fait sonner les amis.',
+        },
+        {
+          method: 'GET',
+          path: '/call-invites/:token',
+          description:
+            'Session requise : aperçu d’une invitation (ou jeton hôte adhoc) ; 410 si expirée ou appel terminé.',
+        },
+      ],
       socketEvents: [
         {
           name: 'call:join',

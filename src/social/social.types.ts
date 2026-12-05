@@ -414,7 +414,19 @@ export interface CallChange {
 /** Conversation vue depuis le destinataire : l'ami qui écrit, ou le groupe. */
 export type ConversationTarget =
   | { type: 'direct'; userId: string }
-  | { type: 'group'; groupId: string; groupName: string };
+  | { type: 'group'; groupId: string; groupName: string }
+  /**
+   * Invitation à un appel entre amis élargi : jeton dédié, sans accès à leur
+   * conversation privée.
+   */
+  | { type: 'call-invite'; token: string; title: string };
+
+/**
+ * Genre d'un message annoncé, pour la tonalité d'accueil — jamais son contenu.
+ * `text` / `voice` : tonalités distinctes ; le reste (`photo`, fichier…) partage
+ * la tonalité douce du texte.
+ */
+export type MessageNoticeKind = 'text' | 'voice' | 'other';
 
 /** Annonce d'un nouveau message, sans son contenu : de quoi signaler « Léa vous a écrit ». */
 export interface MessageNotice {
@@ -424,6 +436,8 @@ export interface MessageNotice {
   messageId: string;
   /** Date ISO 8601 à laquelle le message disparaît. */
   expiresAt: string;
+  /** Genre du message (texte, vocal…) : tonalité d'annonce côté client. */
+  kind: MessageNoticeKind;
   /** Il vous mentionne (« @Nom ») : la conversation l'annonce d'un « @ ». */
   mentioned?: true;
 }

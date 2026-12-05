@@ -41,6 +41,7 @@ import {
   parseFlashMinutes,
 } from './flash-call';
 import { CallGuestsService } from './guests/call-guests.service';
+import { CallInviteesService } from './invitees/call-invitees.service';
 
 type CallServer = Server<
   Record<string, never>,
@@ -127,6 +128,7 @@ export class CallGateway
     private readonly transport: CallTransport,
     private readonly conversationAccess: ConversationAccessService,
     private readonly callGuests: CallGuestsService,
+    private readonly callInvitees: CallInviteesService,
     private readonly socialEvents: SocialEvents,
   ) {}
 
@@ -316,35 +318,49 @@ export class CallGateway
   }
 
   /**
-   * Fait sonner des membres du groupe pour le direct en cours : ils le
-   * rejoignent d'un geste (on ne fait entrer personne de force, son micro est
-   * à lui). Seuls de vrais membres, absents du direct, qui n'y ont pas sonné
-   * il y a moins de `RING_AGAIN_AFTER_MS`. Un membre retiré peut être ainsi
-   * rajouté : son retrait est levé.
+   * Fait sonner pour rejoindre l'appel en cours.
+   * - Groupe : membres absents (propriétaire / administrateurs).
+   * - Entre amis : amis de l'appelant, sans créer de groupe ni d'amitié avec
+   *   l'autre interlocuteur ; l'appel s'élargit le temps qu'il dure.
    */
   @SubscribeMessage('call:ring')
   async handleRing(
     @ConnectedSocket() client: CallSocket,
     @MessageBody() userIds: unknown,
   ): Promise<CallRingAck> {
+    if (
+      !Array.isArray(userIds) ||
+      userIds.length > GROUP_MAX_MEMBERS ||
+      !userIds.every((id): id is string => typeof id === 'string')
+    ) {
+      return { ok: false, error: 'Choisissez qui faire venir' };
+    }
+
+    const room = this.callService.find(client.data.conversation.key);
+    if (!room?.has(client.id)) {
+      return { ok: false, error: 'Vous n’êtes pas dans cet appel' };
+    }
+
+    if (room.isDirect) {
+      const result = await this.callInvitees.invite(
+        room,
+        client.data.user,
+        userIds,
+      );
+      if ('error' in result) return { ok: false, error: result.error };
+      return { ok: true, rungIds: result.rungIds };
+    }
+
     const check = await this.moderatorOf(client);
     if (!check.ok) return check;
     // Rajouter quelqu'un (et lever un retrait) reste au propriétaire et aux administrateurs.
     if (check.moderator.role === 'host') {
       return { ok: false, error: RING_RESERVED };
     }
-    if (
-      !Array.isArray(userIds) ||
-      userIds.length > GROUP_MAX_MEMBERS ||
-      !userIds.every((id): id is string => typeof id === 'string')
-    ) {
-      return { ok: false, error: 'Choisissez les membres à faire venir' };
-    }
 
-    const { room } = check.moderator;
-    const members = new Set(room.conversation.memberIds);
+    const members = new Set(check.moderator.room.conversation.memberIds);
     const rungIds = [...new Set(userIds)].filter(
-      (id) => members.has(id) && room.canRing(id),
+      (id) => members.has(id) && check.moderator.room.canRing(id),
     );
     if (rungIds.length === 0) {
       return {
@@ -352,7 +368,7 @@ export class CallGateway
         error: 'Ils sont déjà dans le direct, ou viennent d’être appelés',
       };
     }
-    this.coordinator.ring(room, rungIds, client.data.user);
+    this.coordinator.ring(check.moderator.room, rungIds, client.data.user);
     return { ok: true, rungIds };
   }
 

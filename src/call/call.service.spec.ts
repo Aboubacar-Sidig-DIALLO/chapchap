@@ -71,6 +71,30 @@ describe('CallRoom', () => {
       room.leave('p2');
       expect(room.isRinging()).toBe(false);
     });
+
+    it('s’élargit sans créer de groupe quand on invite un tiers', () => {
+      const room = new CallRoom(direct);
+      room.join('p1', ana, audio);
+      room.join('p2', bob, audio);
+      expect(room.isFull()).toBe(true);
+      expect(room.isMultiparty).toBe(false);
+
+      expect(room.addInvitees(['cleo'])).toEqual(['cleo']);
+      expect(room.isMultiparty).toBe(true);
+      expect(room.isInvitee('cleo')).toBe(true);
+      expect(room.mayJoin('cleo')).toBe(true);
+      expect(room.isFull()).toBe(false);
+
+      const cleo = { id: 'cleo', name: 'Cléo' };
+      room.join('p3', cleo, audio);
+      expect(room.list()).toHaveLength(3);
+      room.leave('p1');
+      expect(room.list()).toHaveLength(2);
+      expect(room.hasMembers()).toBe(true);
+      // Sans les deux interlocuteurs d'origine, les invités ne restent pas.
+      room.leave('p2');
+      expect(room.hasMembers()).toBe(false);
+    });
   });
 
   describe('en groupe', () => {

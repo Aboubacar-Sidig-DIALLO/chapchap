@@ -26,6 +26,17 @@ export interface CallInvitation {
   by: PublicUser;
 }
 
+/**
+ * Invitation à rejoindre un appel entre amis élargi : jeton dédié, sans accès
+ * à la conversation privée des deux interlocuteurs.
+ */
+export interface CallInviteeRing {
+  userId: string;
+  token: string;
+  title: string;
+  by: PublicUser;
+}
+
 /** Refus d'un appel entre amis, demandé depuis l'accueil. */
 export interface CallDecline {
   /** Conversation privée de celui qui refuse (clé calculée par le serveur). */
@@ -52,12 +63,28 @@ export class OngoingCallsService {
   readonly changes$ = new Subject<OngoingCallUpdate>();
   readonly declines$ = new Subject<CallDecline>();
   readonly invitations$ = new Subject<CallInvitation>();
+  readonly inviteeRings$ = new Subject<CallInviteeRing>();
+  /** Sonnerie d’invitation à un appel entre amis : l’appel vient de se terminer. */
+  readonly inviteeEnded$ = new Subject<Pick<CallInviteeRing, 'userId' | 'token'>>();
 
   /** Fait sonner `userIds` pour le direct en cours (droits vérifiés par le module d'appel). */
   invite(conversation: Conversation, userIds: string[], by: PublicUser) {
     if (userIds.length > 0 && this.calls.has(conversation.key)) {
       this.invitations$.next({ conversation, userIds, by });
     }
+  }
+
+  /** Fait sonner un ami pour rejoindre un appel entre amis élargi (jeton dédié). */
+  ringInvitee(ring: CallInviteeRing) {
+    this.inviteeRings$.next(ring);
+  }
+
+  /**
+   * L’appel lié à ce jeton est terminé : retire la sonnerie chez l’invité
+   * (bandeau d’accueil), même s’il n’avait pas encore décroché.
+   */
+  endInviteeRing(ended: Pick<CallInviteeRing, 'userId' | 'token'>) {
+    this.inviteeEnded$.next(ended);
   }
 
   /** `userId` refuse l'appel en cours dans sa conversation `conversationKey`. */

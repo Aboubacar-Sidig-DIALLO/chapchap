@@ -18,6 +18,7 @@ import {
   MAX_GROUP_CALL_PARTICIPANTS,
   type CallRoom,
 } from './call.service';
+import { isAdhocCallKey } from './invitees/call-invitees.constants';
 import type { CallFloor, SpeakingFloor } from './speaking-floor';
 import type {
   CallFlash,
@@ -56,7 +57,8 @@ export function parseMedia(value: unknown): CallMedia {
  *
  * - Entre amis : un appel à deux. Il sonne chez l'autre, qui répond ou refuse
  *   (sinon il s'arrête après {@link RING_TIMEOUT_MS}), et prend fin pour les
- *   deux dès que l'un raccroche.
+ *   deux dès que l'un raccroche. Dès qu'on y invite quelqu'un, il s'élargit
+ *   (maillage, départs individuels) sans créer de groupe ni d'amitié.
  * - En groupe : un direct ouvert, que chaque membre rejoint ou quitte
  *   librement. Les invités n'y restent pas seuls : quand le dernier membre
  *   part, l'appel prend fin pour tous. Le propriétaire et les administrateurs
@@ -221,8 +223,9 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Départ (volontaire, coupure ou retrait). Entre amis, l'appel prend fin
-   * pour les deux ; en groupe, il prend fin aussi quand il n'y reste que des invités.
+   * Départ (volontaire, coupure ou retrait). À deux, l'appel prend fin pour
+   * les deux ; à plusieurs, il prend fin quand il n'y reste que des invités
+   * sans compte, ou plus personne.
    */
   leave(key: string, peerId: string) {
     const room = this.callService.find(key);
@@ -335,9 +338,14 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
     if (room) this.end(room);
   }
 
-  /** Après un départ : entre amis, ou sans plus aucun membre, l'appel prend fin. */
+  /**
+   * Après un départ : à deux (y compris encore en sonnerie : l’appelant
+   * raccroche → fin immédiate pour l’appelé), l’appel prend fin ; à plusieurs,
+   * dès qu’il ne reste plus de membre d’origine (hôte d’un appel adhoc, ou les
+   * deux amis d’un appel élargi). Les invités ne restent jamais seuls.
+   */
   private afterDeparture(room: CallRoom) {
-    if (room.isDirect || !room.hasMembers()) this.end(room);
+    if (!room.isMultiparty || !room.hasMembers()) this.end(room);
     else this.refresh(room);
   }
 
@@ -420,6 +428,8 @@ export class CallCoordinator implements OnModuleInit, OnModuleDestroy {
    * manqué attend les absents, puis disparaît une heure après avoir été vu.
    */
   private postSummary(conversation: Conversation, summary: CallSummary) {
+    // Appel à plusieurs sans fil : rien à déposer, il n’y a pas de conversation.
+    if (isAdhocCallKey(conversation.key)) return;
     const author = summary.participants[0];
     const { message } = this.chatService
       .conversation(conversation.key)
@@ -474,9 +484,9 @@ function joinError(room: CallRoom, peer: CallPeer): string | null {
     return 'Vous êtes déjà dans cet appel depuis un autre onglet ou appareil';
   }
   if (room.isFull()) {
-    return room.isDirect
-      ? 'Un appel est déjà en cours'
-      : `Le direct est complet (${MAX_GROUP_CALL_PARTICIPANTS} personnes)`;
+    return room.isMultiparty
+      ? `L’appel est complet (${MAX_GROUP_CALL_PARTICIPANTS} personnes)`
+      : 'Un appel est déjà en cours';
   }
   return null;
 }

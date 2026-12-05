@@ -1651,7 +1651,7 @@ export const messagingFeatures: FeatureDoc[] = [
       ],
       flow: [
         'À la connexion de la passerelle sociale, `reload` charge en parallèle amis, groupes, invitations et non-lus ; les annonces arrivées entre-temps (`liveDuringLoadRef`) sont rajoutées à la réponse.',
-        'À chaque envoi, `notifyNewMessage` émet `social:message` aux destinataires ; l’accueil appelle `addUnread`, puis annonce le message (son « pop » coupé en heures calmes).',
+        'À chaque envoi, `notifyNewMessage` émet `social:message` (avec `kind` : texte, vocal ou autre) aux destinataires ; l’accueil appelle `addUnread`, puis annonce le message avec une tonalité douce distincte (`message` / `voice-note`, coupée en heures calmes).',
         'Au retrait par l’auteur ou à la suppression par un modérateur, `notifyRemoved` émet `social:message-removed` ; l’accueil appelle `removeUnread`.',
         'Un vocal écouté en entier depuis l’accueil démarre l’heure de ce seul message (`markMessageSeen`) et l’auditeur reçoit `social:message-removed`.',
         'Dans la conversation, `countUnread` compte les messages reçus au-delà du curseur de lecture, et `useUnreadTitle` préfixe le titre de l’onglet.',

@@ -89,15 +89,22 @@ function describe(preview: MessagePreview) {
 
 /** Page de la conversation, et clé qui regroupe ses notifications. */
 function conversationOf(target: ConversationTarget) {
-  return target.type === 'direct'
-    ? {
-        key: `direct:${target.userId}`,
-        url: FRONT_ROUTES.friend(target.userId),
-      }
-    : {
-        key: `group:${target.groupId}`,
-        url: FRONT_ROUTES.group(target.groupId),
-      };
+  if (target.type === 'direct') {
+    return {
+      key: `direct:${target.userId}`,
+      url: FRONT_ROUTES.friend(target.userId),
+    };
+  }
+  if (target.type === 'group') {
+    return {
+      key: `group:${target.groupId}`,
+      url: FRONT_ROUTES.group(target.groupId),
+    };
+  }
+  return {
+    key: `call-invite:${target.token}`,
+    url: FRONT_ROUTES.callInvite(target.token),
+  };
 }
 
 /**
@@ -172,6 +179,16 @@ export function callNotification(
   const { key, url } = conversationOf(target);
   // Appel éclair : on le dit d'emblée, c'est ce qui rend facile de répondre.
   const flash = flashMs ? `⚡ Appel éclair · ${flashDuration(flashMs)} · ` : '';
+  if (target.type === 'call-invite') {
+    return {
+      tag: `call:${key}`,
+      kind: 'call',
+      title: target.title,
+      body: `${by.name} vous invite à rejoindre l’appel · touchez pour répondre`,
+      url,
+      createdAt,
+    };
+  }
   return {
     tag: `call:${key}`,
     kind: 'call',

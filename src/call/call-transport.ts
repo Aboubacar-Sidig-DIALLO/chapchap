@@ -23,14 +23,16 @@ type GuestsNamespace = Namespace<Record<string, never>, GuestServerEvents>;
 /**
  * Acheminement des événements d'appel vers ses participants, où qu'ils soient
  * connectés : les membres sur l'espace principal (celui du chat), les invités
- * sur l'espace `/call-guests`, isolé de tout le reste. Un participant est
- * désigné par l'identifiant de sa connexion (`peerId`) ; un envoi vers une
- * connexion d'un autre espace est simplement sans effet.
+ * sans compte sur `/call-guests`, les invités d'un appel entre amis sur
+ * `/call-invitees`. Un participant est désigné par l'identifiant de sa
+ * connexion (`peerId`) ; un envoi vers une connexion d'un autre espace est
+ * simplement sans effet.
  */
 @Injectable()
 export class CallTransport {
   private members?: MembersServer;
   private guests?: GuestsNamespace;
+  private invitees?: GuestsNamespace;
 
   attachMembers(server: MembersServer) {
     this.members = server;
@@ -40,39 +42,49 @@ export class CallTransport {
     this.guests = namespace;
   }
 
+  attachInvitees(namespace: GuestsNamespace) {
+    this.invitees = namespace;
+  }
+
   /** Participants à jour, pour tous ceux qui suivent l'appel de la conversation `key`. */
   participants(key: string, participants: CallParticipant[]) {
     this.members?.to(key).emit('call:participants', participants);
     this.guests?.to(key).emit('call:participants', participants);
+    this.invitees?.to(key).emit('call:participants', participants);
   }
 
   /** Le tour de parole à jour, pour tous ceux qui suivent l'appel `key`. */
   floor(key: string, floor: CallFloor | null) {
     this.members?.to(key).emit('call:floor', floor);
     this.guests?.to(key).emit('call:floor', floor);
+    this.invitees?.to(key).emit('call:floor', floor);
   }
 
   /** L'appel éclair à jour (heure de fin), pour tous ceux qui suivent l'appel `key`. */
   flash(key: string, flash: CallFlash | null) {
     this.members?.to(key).emit('call:flash', flash);
     this.guests?.to(key).emit('call:flash', flash);
+    this.invitees?.to(key).emit('call:flash', flash);
   }
 
   /** Le propriétaire ou un administrateur a retiré la parole à ce participant. */
   floorRevoked(peerId: string, moderation: CallModeration) {
     this.members?.to(peerId).emit('call:floor-revoked', moderation);
     this.guests?.to(peerId).emit('call:floor-revoked', moderation);
+    this.invitees?.to(peerId).emit('call:floor-revoked', moderation);
   }
 
   signal(peerId: string, signal: CallSignal) {
     this.members?.to(peerId).emit('call:signal', signal);
     this.guests?.to(peerId).emit('call:signal', signal);
+    this.invitees?.to(peerId).emit('call:signal', signal);
   }
 
   reaction(peerIds: string[], reaction: CallReaction) {
     if (peerIds.length === 0) return;
     this.members?.to(peerIds).emit('call:reaction', reaction);
     this.guests?.to(peerIds).emit('call:reaction', reaction);
+    this.invitees?.to(peerIds).emit('call:reaction', reaction);
   }
 
   /** L'appel est fini pour eux. */
@@ -80,6 +92,7 @@ export class CallTransport {
     if (peerIds.length === 0) return;
     this.members?.to(peerIds).emit('call:ended');
     this.guests?.to(peerIds).emit('call:ended');
+    this.invitees?.to(peerIds).emit('call:ended');
   }
 
   /** Message déposé dans la conversation (trace de l'appel) : pour ses membres seulement. */
@@ -87,28 +100,39 @@ export class CallTransport {
     this.members?.to(key).emit('message:new', message);
   }
 
-  /** Ferme les connexions des invités de l'appel `key` (appel terminé). */
+  /** Ferme les connexions des invités sans compte de l'appel `key` (appel terminé). */
   dismissGuests(key: string) {
     this.guests?.in(key).disconnectSockets(true);
+  }
+
+  /**
+   * Prévient puis ferme les connexions des invités d'un appel entre amis
+   * (appel terminé) : y compris ceux connectés mais pas encore entrés.
+   */
+  dismissInvitees(key: string) {
+    this.invitees?.to(key).emit('call:ended');
+    this.invitees?.in(key).disconnectSockets(true);
   }
 
   /** Un propriétaire ou administrateur a coupé (et bloqué) le micro de ce participant. */
   muted(peerId: string, moderation: CallModeration) {
     this.members?.to(peerId).emit('call:muted', moderation);
     this.guests?.to(peerId).emit('call:muted', moderation);
+    this.invitees?.to(peerId).emit('call:muted', moderation);
   }
 
   /** Un propriétaire ou administrateur a réactivé le micro de ce participant. */
   unmuted(peerId: string, moderation: CallModeration) {
     this.members?.to(peerId).emit('call:unmuted', moderation);
     this.guests?.to(peerId).emit('call:unmuted', moderation);
+    this.invitees?.to(peerId).emit('call:unmuted', moderation);
   }
 
   /**
    * Ce participant est retiré de l'appel `key` : il en est prévenu. Un invité
-   * perd sa connexion. Un membre la garde (c'est aussi celle du chat), et
-   * tous ses onglets ouverts sur la conversation l'apprennent : aucun ne lui
-   * propose plus de rejoindre.
+   * (sans compte, ou d'un appel entre amis) perd sa connexion. Un membre la
+   * garde (c'est aussi celle du chat), et tous ses onglets ouverts sur la
+   * conversation l'apprennent : aucun ne lui propose plus de rejoindre.
    */
   removed(
     key: string,
@@ -119,6 +143,12 @@ export class CallTransport {
       const guest = this.guests?.sockets.get(participant.peerId);
       guest?.emit('call:removed', moderation);
       guest?.disconnect(true);
+      return;
+    }
+    const invitee = this.invitees?.sockets.get(participant.peerId);
+    if (invitee) {
+      invitee.emit('call:removed', moderation);
+      invitee.disconnect(true);
       return;
     }
     void this.toUser(key, participant.user.id, (socket) =>

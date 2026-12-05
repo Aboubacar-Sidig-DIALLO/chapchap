@@ -34,6 +34,9 @@ export const FRONT_ROUTES = {
   home: '/',
   friend: (userId: string) => `/amis/${encodeURIComponent(userId)}`,
   group: (groupId: string) => `/groupes/${encodeURIComponent(groupId)}`,
+  /** Invitation à un appel entre amis élargi (jeton dédié). */
+  callInvite: (token: string) =>
+    `/appel-invite/${encodeURIComponent(token)}`,
   joinCall: (href: string) => `${href}?rejoindre=appel`,
 };
 

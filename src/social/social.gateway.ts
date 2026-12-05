@@ -113,6 +113,12 @@ export class SocialGateway
         ({ conversation, userIds, by }) =>
           this.ring(conversation, userIds, { by, reason: 'invited' }),
       ),
+      this.ongoingCalls.inviteeRings$.subscribe((ring) =>
+        this.ringInvitee(ring),
+      ),
+      this.ongoingCalls.inviteeEnded$.subscribe((ended) =>
+        this.endInviteeRing(ended),
+      ),
       accountEvents.signedOutEverywhere$.subscribe(({ userId }) =>
         this.endSessions(userId),
       ),
@@ -235,6 +241,55 @@ export class SocialGateway
         urgency: 'high',
       });
     }
+  }
+
+  /**
+   * Fait sonner un ami pour rejoindre un appel entre amis élargi : jeton
+   * dédié, sans ouvrir leur conversation privée.
+   */
+  private ringInvitee({
+    userId,
+    token,
+    title,
+    by,
+  }: {
+    userId: string;
+    token: string;
+    title: string;
+    by: PublicUser;
+  }) {
+    const conversation: ConversationTarget = {
+      type: 'call-invite',
+      token,
+      title,
+    };
+    const invite = { by, reason: 'invited' as const };
+    const createdAt = new Date().toISOString();
+    this.server
+      .to(userRoom(userId))
+      .emit('call:started', { conversation, ...invite });
+    this.push.send(
+      [userId],
+      callNotification(conversation, invite, createdAt),
+      { ttl: CALL_PUSH_TTL_S, urgency: 'high' },
+    );
+  }
+
+  /**
+   * Retire la sonnerie d’une invitation d’appel : l’hôte a raccroché, ou
+   * l’appel s’est terminé avant que l’invité n’entre.
+   */
+  private endInviteeRing({
+    userId,
+    token,
+  }: {
+    userId: string;
+    token: string;
+  }) {
+    this.server.to(userRoom(userId)).emit('call:changed', {
+      conversation: { type: 'call-invite', token, title: '' },
+      call: null,
+    });
   }
 
   /**
