@@ -59,8 +59,13 @@ export interface Conversation {
   groupId?: string;
   /** Groupe verrouillé par son propriétaire : plus rien n'y passe. */
   isLocked?: boolean;
-  /** Groupe éphémère : sa date de dissolution (ISO 8601). */
+  /** Groupe éphémère, ou ami tempo : la date de dissolution (ISO 8601). */
   expiresAt?: string;
+  /**
+   * Ami tempo : ceux des deux qui ont choisi de garder le lien. Chacun
+   * ne reçoit que son propre choix (`conversationInfo`), jamais celui de l'autre.
+   */
+  keptByIds?: string[];
   /** Appel de groupe prévu : son heure, qui l'a prévu, son sujet et ses détails. */
   scheduledCall?: ScheduledCallInfo;
 }
@@ -180,7 +185,8 @@ export class ConversationAccessService {
   ): Promise<Conversation | null> {
     switch (ref.type) {
       case 'direct': {
-        if (!(await this.areFriends(userId, ref.userId))) return null;
+        const friendship = await this.liveFriendship(userId, ref.userId);
+        if (!friendship) return null;
         const friend = await this.prisma.user.findUnique({
           where: { id: ref.userId },
           select: { name: true },
@@ -200,6 +206,11 @@ export class ConversationAccessService {
           },
           rolesByUser: { [userId]: 'member', [ref.userId]: 'member' },
           friendId: ref.userId,
+          expiresAt: friendship.expiresAt?.toISOString(),
+          keptByIds: [
+            friendship.userAKeepsAt && friendship.userAId,
+            friendship.userBKeepsAt && friendship.userBId,
+          ].filter((id): id is string => Boolean(id)),
         };
       }
 
@@ -281,7 +292,7 @@ export class ConversationAccessService {
   ): Promise<ConversationRights | null> {
     if (conversation.friendId) {
       const { friendId } = conversation;
-      if (!(await this.areFriends(userId, friendId))) return null;
+      if (!(await this.liveFriendship(userId, friendId))) return null;
       return directRights(await this.blocking(userId, friendId));
     }
     if (!conversation.groupId) return null;
@@ -311,12 +322,25 @@ export class ConversationAccessService {
     return blocks.length > 0 ? 'by-them' : null;
   }
 
-  private async areFriends(userId: string, otherId: string) {
-    if (userId === otherId) return false;
+  /**
+   * L'amitié acceptée entre les deux, si elle vaut encore : un lien tempo
+   * échu coupe l'accès dès sa date, sans attendre son balayage.
+   */
+  private async liveFriendship(userId: string, otherId: string) {
+    if (userId === otherId) return null;
     const friendship = await this.prisma.friendship.findUnique({
       where: { userAId_userBId: pairOf(userId, otherId) },
-      select: { status: true },
+      select: {
+        status: true,
+        userAId: true,
+        userBId: true,
+        expiresAt: true,
+        userAKeepsAt: true,
+        userBKeepsAt: true,
+      },
     });
-    return friendship?.status === FriendshipStatus.ACCEPTED;
+    if (friendship?.status !== FriendshipStatus.ACCEPTED) return null;
+    if (friendship.expiresAt && friendship.expiresAt <= new Date()) return null;
+    return friendship;
   }
 }

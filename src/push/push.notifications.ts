@@ -206,13 +206,35 @@ export function socialNotification(
       return {
         ...base,
         title: notice.user.name,
-        body: 'Vous a envoyé une demande d’ami',
+        body: notice.expiresAt
+          ? 'Vous propose une amitié tempo'
+          : 'Vous a envoyé une demande d’ami',
       };
     case 'friend-accepted':
       return {
         ...base,
         title: notice.user.name,
         body: 'A accepté votre demande d’ami',
+      };
+    case 'friend-ending':
+      return {
+        ...base,
+        url: FRONT_ROUTES.friend(notice.user.id),
+        title: notice.user.name,
+        body: 'Votre lien finit dans moins d’une heure. Le garder ?',
+      };
+    case 'friend-kept':
+      return {
+        ...base,
+        url: FRONT_ROUTES.friend(notice.user.id),
+        title: notice.user.name,
+        body: 'Lien gardé : vous restez amis !',
+      };
+    case 'friend-ended':
+      return {
+        ...base,
+        title: notice.user.name,
+        body: 'Votre lien tempo a pris fin, comme prévu',
       };
     case 'group-invitation':
       return {

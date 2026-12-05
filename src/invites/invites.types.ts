@@ -23,6 +23,8 @@ export interface CreatedInvite {
   target: InviteTarget;
   /** Date ISO 8601 à laquelle le lien cesse de fonctionner. */
   expiresAt: string;
+  /** Invitation d'ami tempo : l'amitié durera jusqu'à cette date (ISO 8601) ; `null` sinon. */
+  friendshipExpiresAt: string | null;
   /** Le mot vocal qui l'accompagne, s'il y en a un. */
   voice: InviteVoice | null;
 }
@@ -39,7 +41,8 @@ export interface InviteGroup {
  * Où en est celui qui ouvre le lien :
  * - `pending` : il peut accepter ;
  * - `own` : c'est sa propre invitation ;
- * - `done` : déjà amis, ou déjà membre du groupe.
+ * - `done` : déjà amis (pour de bon, ou tempo si l'invitation l'est
+ *   aussi), ou déjà membre du groupe.
  */
 export type InviteStatus = 'pending' | 'own' | 'done';
 
@@ -49,6 +52,11 @@ export interface InvitePreview {
   /** Groupe à rejoindre ; `null` : invitation à devenir amis. */
   group: InviteGroup | null;
   expiresAt: string;
+  /**
+   * Invitation à être amis tempo : jusqu'à cette date (ISO 8601), sauf
+   * si chacun choisit ensuite de garder le lien ; `null` : amis pour de bon.
+   */
+  friendshipExpiresAt: string | null;
   status: InviteStatus;
   /** Le mot vocal de l'auteur, à écouter avant d'accepter. */
   voice: InviteVoice | null;

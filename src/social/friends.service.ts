@@ -11,11 +11,19 @@ import {
 } from '../generated/prisma/client';
 import { PrismaClientKnownRequestError } from '../generated/prisma/internal/prismaNamespace';
 import { directKey } from './conversation-access.service';
+import {
+  endingNoticeAtStart,
+  friendshipKeepField,
+  friendshipLifetimeError,
+  LASTING,
+  notExpired,
+} from './friendship-lifetime';
 import { OngoingCallsService } from './ongoing-calls.service';
 import { friendshipPinField } from './pins';
 import { PresenceService } from './presence.service';
 import { PUBLIC_USER_SELECT, SEARCH_MAX_RESULTS } from './social.constants';
 import { escapeLike, pairOf } from './social.utils';
+import { TemporaryFriendsService } from './temporary-friends.service';
 import type {
   Blocking,
   FriendshipChange,
@@ -48,6 +56,7 @@ export class FriendsService {
     @InjectPrisma() private readonly prisma: PrismaClient,
     private readonly presence: PresenceService,
     private readonly ongoingCalls: OngoingCallsService,
+    private readonly temporaryFriends: TemporaryFriendsService,
   ) {}
 
   /** Tous ceux qui ont un lien avec `userId` : amis et demandes en cours, dans les deux sens. */
@@ -64,7 +73,10 @@ export class FriendsService {
   /** Identifiants des amis de `userId` (demandes acceptées). */
   async friendIds(userId: string): Promise<string[]> {
     const friendships = await this.prisma.friendship.findMany({
-      where: { status: FriendshipStatus.ACCEPTED, ...involving(userId) },
+      where: {
+        status: FriendshipStatus.ACCEPTED,
+        AND: [involving(userId), notExpired(new Date())],
+      },
       select: { userAId: true, userBId: true },
     });
     return friendships.map((f) =>
@@ -88,9 +100,14 @@ export class FriendsService {
     const ids = users.map((user) => user.id);
     const friendships = await this.prisma.friendship.findMany({
       where: {
-        OR: [
-          { userAId: userId, userBId: { in: ids } },
-          { userBId: userId, userAId: { in: ids } },
+        AND: [
+          {
+            OR: [
+              { userAId: userId, userBId: { in: ids } },
+              { userBId: userId, userAId: { in: ids } },
+            ],
+          },
+          notExpired(new Date()),
         ],
       },
     });
@@ -98,10 +115,14 @@ export class FriendsService {
       friendships.map((f) => [f.userAId === userId ? f.userBId : f.userAId, f]),
     );
 
-    return users.map((user) => ({
-      ...user,
-      relation: relationOf(byOtherId.get(user.id) ?? null, userId),
-    }));
+    return users.map((user) => {
+      const friendship = byOtherId.get(user.id) ?? null;
+      return {
+        ...user,
+        relation: relationOf(friendship, userId),
+        expiresAt: friendship?.expiresAt?.toISOString() ?? null,
+      };
+    });
   }
 
   /** Amis, demandes reçues et demandes envoyées. */
@@ -109,7 +130,8 @@ export class FriendsService {
     const userSelect = { ...PUBLIC_USER_SELECT, lastSeenAt: true } as const;
     const [friendships, blocks] = await Promise.all([
       this.prisma.friendship.findMany({
-        where: involving(userId),
+        // Un lien tempo échu n'est plus montré, même avant son balayage.
+        where: { AND: [involving(userId), notExpired(new Date())] },
         include: {
           userA: { select: userSelect },
           userB: { select: userSelect },
@@ -151,9 +173,18 @@ export class FriendsService {
           pinnedAt:
             friendship[friendshipPinField(userId, other.id)]?.toISOString() ??
             null,
+          expiresAt: friendship.expiresAt?.toISOString() ?? null,
+          // Votre choix seulement : le sien ne vous est jamais dit.
+          isKept: friendship[friendshipKeepField(userId, other.id)] !== null,
         });
-      } else if (relation === 'incoming') overview.incoming.push(other);
-      else overview.outgoing.push(other);
+        continue;
+      }
+      const request = {
+        ...other,
+        expiresAt: friendship.expiresAt?.toISOString() ?? null,
+      };
+      if (relation === 'incoming') overview.incoming.push(request);
+      else overview.outgoing.push(request);
     }
 
     overview.friends.sort(byName);
@@ -163,10 +194,15 @@ export class FriendsService {
   }
 
   /**
-   * Demande `otherId` en ami. S'il nous avait déjà fait une demande, c'est
-   * une acceptation : vous devenez amis.
+   * Demande `otherId` en ami : pour de bon, ou tempo jusqu'à `expiresAt`.
+   * S'il nous avait déjà fait une demande, c'est une acceptation, à ses
+   * conditions : vous devenez amis, pour la durée qu'il a proposée.
    */
-  async addFriend(userId: string, otherId: string): Promise<FriendshipChange> {
+  async addFriend(
+    userId: string,
+    otherId: string,
+    expiresAt: Date | null = null,
+  ): Promise<FriendshipChange> {
     if (otherId === userId) {
       throw new BadRequestException(
         'Vous ne pouvez pas vous ajouter vous-même',
@@ -178,63 +214,141 @@ export class FriendsService {
     });
     if (!other) throw new NotFoundException('Utilisateur introuvable');
 
+    const now = new Date();
     const pair = pairOf(userId, otherId);
+    // Une demande tempo échue, pas encore balayée, ne compte plus. Un lien
+    // échu, lui, attend le balayage, qui ferme aussi la conversation.
+    await this.prisma.friendship.deleteMany({
+      where: {
+        ...pair,
+        status: FriendshipStatus.PENDING,
+        expiresAt: { lte: now },
+      },
+    });
     const existing = await this.prisma.friendship.findUnique({
       where: { userAId_userBId: pair },
     });
 
     if (!existing) {
+      await this.assertTempoRequest(userId, otherId, expiresAt, now);
       try {
         await this.prisma.friendship.create({
-          data: { ...pair, requesterId: userId },
+          data: { ...pair, requesterId: userId, expiresAt },
         });
         return { relation: 'outgoing', changed: true };
       } catch (error) {
         // Demande croisée au même instant : on repart du lien créé par l'autre.
-        if (isUniqueViolation(error)) return this.addFriend(userId, otherId);
+        if (isUniqueViolation(error)) {
+          return this.addFriend(userId, otherId, expiresAt);
+        }
         throw error;
       }
     }
 
     if (relationOf(existing, userId) === 'incoming') {
+      const end = existing.expiresAt;
+      if (end) await this.temporaryFriends.assertRoom(userId, otherId, now);
       await this.prisma.friendship.update({
         where: { id: existing.id },
-        data: { status: FriendshipStatus.ACCEPTED },
+        data: {
+          status: FriendshipStatus.ACCEPTED,
+          endingNoticeAt: end && endingNoticeAtStart(end, now),
+        },
       });
       return { relation: 'friend', changed: true };
     }
     return { relation: relationOf(existing, userId), changed: false };
   }
 
+  /** Une nouvelle demande tempo : une durée permise, et de la place des deux côtés. */
+  private async assertTempoRequest(
+    userId: string,
+    otherId: string,
+    expiresAt: Date | null,
+    now: Date,
+  ) {
+    if (!expiresAt) return;
+    const error = friendshipLifetimeError(expiresAt, now.getTime());
+    if (error) throw new BadRequestException(error);
+    await this.temporaryFriends.assertRoom(userId, otherId, now);
+  }
+
+  /**
+   * L'amitié en cours entre `userId` et `otherId` (sa fin, si c'est un lien
+   * tempo) ; `null` s'ils ne sont pas amis, ou si le lien a expiré.
+   */
+  async liveFriendship(
+    userId: string,
+    otherId: string,
+  ): Promise<{ expiresAt: Date | null } | null> {
+    const friendship = await this.prisma.friendship.findFirst({
+      where: {
+        ...pairOf(userId, otherId),
+        status: FriendshipStatus.ACCEPTED,
+        ...notExpired(new Date()),
+      },
+      select: { expiresAt: true },
+    });
+    return friendship;
+  }
+
   /**
    * Rend `userId` et `inviterId` amis d'emblée : `userId` accepte l'invitation
    * que `inviterId` lui a donnée (lien ou QR code), ce qui vaut accord des
    * deux. Une demande en cours, dans un sens ou dans l'autre, est acceptée.
+   *
+   * `expiresAt` : amis tempo, jusqu'à cette date. Une invitation sans
+   * fin rend durable un lien tempo en cours ; l'inverse ne raccourcit
+   * jamais une amitié qui dure.
    */
-  async befriend(userId: string, inviterId: string): Promise<FriendshipChange> {
+  async befriend(
+    userId: string,
+    inviterId: string,
+    expiresAt: Date | null = null,
+  ): Promise<FriendshipChange> {
     if (inviterId === userId) {
       throw new BadRequestException(
         'Vous ne pouvez pas vous ajouter vous-même',
       );
     }
     const pair = pairOf(userId, inviterId);
-    const existing = await this.prisma.friendship.findUnique({
-      where: { userAId_userBId: pair },
-      select: { status: true },
-    });
-    if (existing?.status === FriendshipStatus.ACCEPTED) {
-      return { relation: 'friend', changed: false };
+    const current = await this.liveFriendship(userId, inviterId);
+    if (current) {
+      if (expiresAt || !current.expiresAt) {
+        return { relation: 'friend', changed: false };
+      }
+      await this.prisma.friendship.update({
+        where: { userAId_userBId: pair },
+        data: { ...LASTING, status: FriendshipStatus.ACCEPTED },
+      });
+      return { relation: 'friend', changed: true };
     }
 
-    await this.prisma.friendship.upsert({
-      where: { userAId_userBId: pair },
-      create: {
-        ...pair,
-        requesterId: inviterId,
-        status: FriendshipStatus.ACCEPTED,
-      },
-      update: { status: FriendshipStatus.ACCEPTED },
-    });
+    const now = new Date();
+    if (expiresAt)
+      await this.temporaryFriends.assertRoom(userId, inviterId, now);
+    const lifetime = {
+      expiresAt,
+      userAKeepsAt: null,
+      userBKeepsAt: null,
+      endingNoticeAt: expiresAt && endingNoticeAtStart(expiresAt, now),
+    };
+    // Un lien échu pas encore balayé repart de zéro, sans ses anciens blocages.
+    await this.prisma.$transaction([
+      this.prisma.userBlock.deleteMany({
+        where: blocksBetween(userId, inviterId),
+      }),
+      this.prisma.friendship.upsert({
+        where: { userAId_userBId: pair },
+        create: {
+          ...pair,
+          requesterId: inviterId,
+          status: FriendshipStatus.ACCEPTED,
+          ...lifetime,
+        },
+        update: { status: FriendshipStatus.ACCEPTED, ...lifetime },
+      }),
+    ]);
     return { relation: 'friend', changed: true };
   }
 
@@ -291,9 +405,14 @@ export class FriendsService {
     const count = await this.prisma.friendship.count({
       where: {
         status: FriendshipStatus.ACCEPTED,
-        OR: [
-          { userAId: userId, userBId: { in: otherIds } },
-          { userBId: userId, userAId: { in: otherIds } },
+        AND: [
+          {
+            OR: [
+              { userAId: userId, userBId: { in: otherIds } },
+              { userBId: userId, userAId: { in: otherIds } },
+            ],
+          },
+          notExpired(new Date()),
         ],
       },
     });

@@ -239,6 +239,7 @@ export const socialFeatures: FeatureDoc[] = [
     },
     related: [
       'invitation-ami-qr-lien',
+      'amis-tempo',
       'bloquer-ami',
       'epingler-discussions',
       'conversations-texte',
@@ -471,6 +472,7 @@ export const socialFeatures: FeatureDoc[] = [
     },
     related: [
       'amis',
+      'amis-tempo',
       'invitation-vocale',
       'invitations-groupe',
       'ajout-membre-non-ami',

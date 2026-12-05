@@ -97,6 +97,7 @@ function conversationInfo(
     rights,
     role,
     expiresAt,
+    isKept: conversation.keptByIds?.includes(userId) ?? false,
     scheduledCall,
     members: conversation.members,
   };
@@ -171,6 +172,10 @@ export class ChatGateway
       ),
       this.socialEvents.directBlockChanged$.subscribe(
         ({ conversationKey }) =>
+          void this.refreshDirectConversation(conversationKey),
+      ),
+      this.socialEvents.directUpdated$.subscribe(
+        (conversationKey) =>
           void this.refreshDirectConversation(conversationKey),
       ),
       this.presence.changes$.subscribe((change) =>
@@ -971,8 +976,9 @@ export class ChatGateway
   }
 
   /**
-   * Blocage posé ou levé entre deux amis : leurs connexions ouvertes reprennent
-   * leurs droits (relus en base), que leur interface applique aussitôt.
+   * Blocage posé ou levé entre deux amis, ou lien tempo changé : leurs
+   * connexions ouvertes reprennent leurs droits et leur date de fin (relus en
+   * base), que leur interface applique aussitôt.
    */
   private async refreshDirectConversation(key: string) {
     const sockets = await this.server.in(key).fetchSockets();

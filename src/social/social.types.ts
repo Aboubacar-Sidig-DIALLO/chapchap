@@ -22,6 +22,13 @@ export type Relation =
 
 export interface SearchResult extends PublicUser {
   relation: Relation;
+  /** Lien (ou demande) tempo : sa fin (ISO 8601) ; `null` : pour de bon, ou aucun lien. */
+  expiresAt: string | null;
+}
+
+/** Une demande d'ami en attente ; `expiresAt` : amis tempo jusqu'à cette date, une fois acceptée. */
+export interface FriendRequest extends PublicUser {
+  expiresAt: string | null;
 }
 
 /** Présence d'un ami : en ligne, ou depuis quand il ne l'est plus. */
@@ -62,6 +69,13 @@ export interface Friend extends PublicUser {
   blocking: Blocking | null;
   /** Épinglé en haut de votre accueil depuis (ISO 8601) ; `null` sinon. Lui n'en sait rien. */
   pinnedAt: string | null;
+  /**
+   * Ami tempo : votre lien se dissout à cette date (ISO 8601), avec sa
+   * conversation, sauf si vous choisissez tous deux de le garder ; `null` : il dure.
+   */
+  expiresAt: string | null;
+  /** Vous avez choisi de garder ce lien tempo. Son choix à lui ne vous est jamais dit. */
+  isKept: boolean;
 }
 
 /** Un utilisateur arrive ou quitte l'application. */
@@ -72,9 +86,9 @@ export interface PresenceChange extends Presence {
 export interface FriendsOverview {
   friends: Friend[];
   /** Demandes reçues, en attente de ma réponse. */
-  incoming: PublicUser[];
+  incoming: FriendRequest[];
   /** Demandes envoyées, en attente de leur réponse. */
-  outgoing: PublicUser[];
+  outgoing: FriendRequest[];
 }
 
 /**
@@ -267,8 +281,21 @@ export interface FriendshipChange {
 
 /** Événement à signaler à l'utilisateur concerné, en plus de la mise à jour de ses listes. */
 export type SocialNotice =
-  | { type: 'friend-request'; user: PublicUser }
+  /** `expiresAt` (ISO 8601) : une proposition d'amis tempo, jusqu'à cette date. */
+  | { type: 'friend-request'; user: PublicUser; expiresAt: string | null }
   | { type: 'friend-accepted'; user: PublicUser }
+  /**
+   * Votre lien tempo avec `user` finit bientôt (`expiresAt`, ISO 8601) :
+   * c'est le moment de choisir de le garder.
+   */
+  | { type: 'friend-ending'; user: PublicUser; expiresAt: string }
+  /** Vous avez tous deux choisi de garder votre lien tempo avec `user` : vous restez amis. */
+  | { type: 'friend-kept'; user: PublicUser }
+  /**
+   * Votre lien tempo avec `user` est arrivé à sa fin, comme prévu. Rien
+   * ne dit si l'un des deux voulait le garder.
+   */
+  | { type: 'friend-ended'; user: PublicUser }
   /** `user` vous invite à rejoindre ce groupe : à accepter ou refuser. */
   | {
       type: 'group-invitation';

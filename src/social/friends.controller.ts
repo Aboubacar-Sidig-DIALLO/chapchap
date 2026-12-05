@@ -1,10 +1,12 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   HttpCode,
   Param,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth';
@@ -13,15 +15,22 @@ import { directKey } from './conversation-access.service';
 import { FriendsService } from './friends.service';
 import { SocialEvents } from './social-events.service';
 import { SocialGateway } from './social.gateway';
-import { idSchema, searchQuerySchema } from './social.schemas';
+import {
+  addFriendSchema,
+  idSchema,
+  searchQuerySchema,
+  type AddFriendInput,
+} from './social.schemas';
 import { toPublicUser } from './social.utils';
 import type { FriendsOverview, Relation, SearchResult } from './social.types';
+import { TemporaryFriendsService } from './temporary-friends.service';
 
 /** Routes réservées aux utilisateurs connectés (garde globale de Better Auth). */
 @Controller()
 export class FriendsController {
   constructor(
     private readonly friendsService: FriendsService,
+    private readonly temporaryFriends: TemporaryFriendsService,
     private readonly socialGateway: SocialGateway,
     private readonly socialEvents: SocialEvents,
   ) {}
@@ -42,7 +51,8 @@ export class FriendsController {
   }
 
   /**
-   * `POST /friends/:userId` : envoie une demande, ou accepte celle reçue.
+   * `POST /friends/:userId` : envoie une demande (pour de bon, ou tempo
+   * jusqu'à `expiresAt`), ou accepte celle reçue, à ses conditions.
    * L'autre personne en est prévenue en temps réel.
    */
   @Post('friends/:userId')
@@ -50,19 +60,27 @@ export class FriendsController {
   async add(
     @Session() session: UserSession,
     @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+    @Body(new ZodValidationPipe(addFriendSchema)) body: AddFriendInput,
   ): Promise<{ relation: Relation }> {
     const me = session.user.id;
     const { relation, changed } = await this.friendsService.addFriend(
       me,
       userId,
+      body.expiresAt,
     );
 
     if (changed) {
-      const type = relation === 'friend' ? 'friend-accepted' : 'friend-request';
-      this.socialGateway.notifyChange([userId], {
-        type,
-        user: toPublicUser(session.user),
-      });
+      const user = toPublicUser(session.user);
+      this.socialGateway.notifyChange(
+        [userId],
+        relation === 'friend'
+          ? { type: 'friend-accepted', user }
+          : {
+              type: 'friend-request',
+              user,
+              expiresAt: body.expiresAt?.toISOString() ?? null,
+            },
+      );
       // Mes autres onglets et appareils se mettent à jour, sans annonce.
       this.socialGateway.notifyChange([me]);
     }
@@ -124,6 +142,55 @@ export class FriendsController {
       });
     }
     return { relation };
+  }
+
+  /**
+   * `PUT /friends/:userId/keep` : garder ce lien tempo. L'autre n'en
+   * sait rien ; s'il l'a gardé aussi, vous restez amis, et tous deux en sont
+   * prévenus.
+   */
+  @Put('friends/:userId/keep')
+  @HttpCode(204)
+  keep(
+    @Session() session: UserSession,
+    @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+  ): Promise<void> {
+    return this.setKept(session, userId, true);
+  }
+
+  /** `DELETE /friends/:userId/keep` : se raviser ; le lien finira à sa date. */
+  @Delete('friends/:userId/keep')
+  @HttpCode(204)
+  unkeep(
+    @Session() session: UserSession,
+    @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
+  ): Promise<void> {
+    return this.setKept(session, userId, false);
+  }
+
+  private async setKept(session: UserSession, userId: string, kept: boolean) {
+    const me = session.user.id;
+    const { changed, lastingWith } = await this.temporaryFriends.setKept(
+      me,
+      userId,
+      kept,
+    );
+    if (!changed) return;
+
+    if (lastingWith) {
+      this.socialGateway.notifyChange([me], {
+        type: 'friend-kept',
+        user: lastingWith,
+      });
+      this.socialGateway.notifyChange([userId], {
+        type: 'friend-kept',
+        user: toPublicUser(session.user),
+      });
+    } else {
+      // Un choix secret : seuls mes autres onglets et appareils se mettent à jour.
+      this.socialGateway.notifyChange([me]);
+    }
+    this.socialEvents.directUpdated(directKey(me, userId));
   }
 
   /** Les listes des deux se mettent à jour (sans annonce), leur conversation aussi. */

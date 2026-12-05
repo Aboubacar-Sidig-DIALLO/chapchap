@@ -5,6 +5,7 @@ import { catalogFeatures } from './catalog/catalog';
 import { groupsFeatures } from './catalog/groups';
 import { liveFeatures } from './catalog/live';
 import { messagingFeatures } from './catalog/messaging';
+import { tempoFriendsFeatures } from './catalog/tempo-friends';
 import { socialFeatures } from './catalog/social';
 import { voiceFeatures } from './catalog/voice';
 import {
@@ -24,6 +25,7 @@ import {
 export const FEATURES: readonly FeatureDoc[] = [
   ...accountFeatures,
   ...socialFeatures,
+  ...tempoFriendsFeatures,
   ...messagingFeatures,
   ...voiceFeatures,
   ...groupsFeatures,

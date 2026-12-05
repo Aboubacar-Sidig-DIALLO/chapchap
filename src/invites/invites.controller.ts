@@ -44,15 +44,21 @@ export class InvitesController {
   ) {}
 
   /**
-   * `POST /invites` : invitation à devenir ami, ou à rejoindre un groupe
-   * (propriétaire ou administrateur). Valable une minute.
+   * `POST /invites` : invitation à devenir ami (pour de bon, ou tempo
+   * jusqu'à `friendshipExpiresAt`), ou à rejoindre un groupe (propriétaire ou
+   * administrateur). Valable une minute.
    */
   @Post()
   create(
     @Session() session: UserSession,
     @Body(new ZodValidationPipe(createInviteSchema)) body: CreateInviteInput,
   ): Promise<CreatedInvite> {
-    return this.invitesService.create(session.user.id, body.target, body.renew);
+    return this.invitesService.create(
+      session.user.id,
+      body.target,
+      body.renew,
+      body.friendshipExpiresAt,
+    );
   }
 
   /**

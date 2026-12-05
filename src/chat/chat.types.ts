@@ -323,8 +323,10 @@ export interface ConversationInfo {
   rights: ConversationRights;
   /** Son rôle (entre amis : `member`) : le propriétaire peut déverrouiller le groupe d'ici. */
   role: GroupRole;
-  /** Groupe éphémère : sa date de dissolution (ISO 8601) ; `null` sinon. */
+  /** Groupe éphémère, ou ami tempo : la date de dissolution (ISO 8601) ; `null` sinon. */
   expiresAt: string | null;
+  /** Ami tempo : vous avez choisi de garder ce lien (son choix à lui ne vous est jamais dit). */
+  isKept: boolean;
   /** Appel de groupe prévu : son heure, qui l'a prévu, son sujet et ses détails ; `null` sinon. */
   scheduledCall: ScheduledCallInfo | null;
   /** Les membres du groupe, qu'on peut mentionner (« @Nom ») ; vide entre amis. */

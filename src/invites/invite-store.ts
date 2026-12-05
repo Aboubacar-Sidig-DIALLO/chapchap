@@ -20,6 +20,8 @@ export interface Invite {
   target: InviteTarget;
   /** Horodatage (ms) d'expiration. */
   expiresAt: number;
+  /** Invitation d'ami tempo : horodatage (ms) de la fin de l'amitié ; `null` sinon. */
+  friendshipExpiresAt: number | null;
 }
 
 function randomToken() {
@@ -53,16 +55,27 @@ export class InviteStore {
    * L'invitation de `creatorId` vers `target` : celle encore valable s'il y
    * en a une (rouvrir la fenêtre réaffiche le même QR code), sinon une
    * nouvelle. `renew` remplace l'ancienne : son lien cesse aussitôt de marcher.
+   * Changer la durée d'une amitié tempo (`friendshipExpiresAt`) remplace
+   * aussi l'ancienne : un lien ne promet jamais une autre durée que celle affichée.
    */
   issue(
     creatorId: string,
     target: InviteTarget,
-    { renew = false, now = Date.now() } = {},
+    {
+      renew = false,
+      friendshipExpiresAt = null,
+      now = Date.now(),
+    }: {
+      renew?: boolean;
+      friendshipExpiresAt?: number | null;
+      now?: number;
+    } = {},
   ): Invite {
     this.prune(now);
     const slot = slotOf(creatorId, target);
     const current = this.liveByToken(this.tokenBySlot.get(slot), now);
-    if (current && !renew) return current;
+    const isSame = current?.friendshipExpiresAt === friendshipExpiresAt;
+    if (current && isSame && !renew) return current;
     if (current) this.delete(current);
 
     const invite: Invite = {
@@ -70,6 +83,7 @@ export class InviteStore {
       creatorId,
       target,
       expiresAt: now + INVITE_TTL_MS,
+      friendshipExpiresAt,
     };
     this.byToken.set(invite.token, invite);
     this.tokenBySlot.set(slot, invite.token);

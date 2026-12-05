@@ -111,7 +111,10 @@ describe('notifications', () => {
 
   it('annonce une demande d’ami', () => {
     expect(
-      socialNotification({ type: 'friend-request', user: ana }, at),
+      socialNotification(
+        { type: 'friend-request', user: ana, expiresAt: null },
+        at,
+      ),
     ).toMatchObject({ title: 'Ana', url: '/' });
   });
 });

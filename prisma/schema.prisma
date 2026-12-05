@@ -182,23 +182,34 @@ enum FriendshipStatus {
 /// La paire est rangée dans l'ordre (userAId < userBId) : un seul lien possible par paire,
 /// garanti par la base, quel que soit celui qui a fait la demande.
 model Friendship {
-  id            String           @id @default(cuid())
-  userAId       String
-  userBId       String
+  id             String           @id @default(cuid())
+  userAId        String
+  userBId        String
   /// Auteur de la demande (userAId ou userBId).
-  requesterId   String
-  status        FriendshipStatus @default(PENDING)
+  requesterId    String
+  status         FriendshipStatus @default(PENDING)
   /// Chacun épingle (ou non) l'autre en haut de son accueil, sans que l'autre le sache :
   /// depuis cette date, ou `null`. Part avec l'amitié. Voir `src/social/pins.service.ts`.
-  userAPinnedAt DateTime?
-  userBPinnedAt DateTime?
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
-  userA         User             @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
-  userB         User             @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
+  userAPinnedAt  DateTime?
+  userBPinnedAt  DateTime?
+  /// Ami tempo : le lien se dissout tout seul à cette date, avec sa conversation,
+  /// sauf si chacun a choisi de le garder. `null` : il dure. Voir `src/social/friendship-lifetime.ts`.
+  expiresAt      DateTime?
+  /// Chacun choisit (ou non) de garder ce lien tempo, depuis cette date, sans que
+  /// l'autre le sache. Les deux choix posés, l'amitié devient durable et ils s'effacent.
+  userAKeepsAt   DateTime?
+  userBKeepsAt   DateTime?
+  /// Les deux ont été prévenus que la fin approche (« Garder ? »), à cette date ; `null` : pas encore.
+  endingNoticeAt DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  userA          User             @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB          User             @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
 
   @@unique([userAId, userBId])
   @@index([userBId])
+  /// Les liens tempo arrivés à échéance, retrouvés à chaque passage du balayage.
+  @@index([expiresAt])
   @@map("friendship")
 }
 

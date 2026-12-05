@@ -5,6 +5,7 @@ import { AccountEventsListener } from './account-events.listener';
 import { ConversationAccessService } from './conversation-access.service';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
+import { FriendshipExpiryService } from './friendship-expiry.service';
 import { GroupExpiryService } from './group-expiry.service';
 import { GroupInvitationsController } from './group-invitations.controller';
 import { GroupInvitationsService } from './group-invitations.service';
@@ -23,6 +24,7 @@ import { PresenceService } from './presence.service';
 import { ScheduledCallsService } from './scheduled-calls.service';
 import { SocialEvents } from './social-events.service';
 import { SocialGateway } from './social.gateway';
+import { TemporaryFriendsService } from './temporary-friends.service';
 
 /**
  * Amis (recherche, demandes) et groupes d'amis, avec leur temps réel.
@@ -46,6 +48,8 @@ import { SocialGateway } from './social.gateway';
     PinsService,
     AccountEventsListener,
     FriendsService,
+    TemporaryFriendsService,
+    FriendshipExpiryService,
     GroupsService,
     GroupExpiryService,
     ScheduledCallsService,
@@ -61,6 +65,7 @@ import { SocialGateway } from './social.gateway';
   ],
   exports: [
     FriendsService,
+    TemporaryFriendsService,
     GroupsService,
     SocialGateway,
     SocialEvents,

@@ -40,10 +40,11 @@ const memberIdsSchema = z
   .max(GROUP_MAX_MEMBERS - 1, 'Trop de membres');
 
 /**
- * Date de dissolution d'un groupe éphémère (ISO 8601) ; `null` : il dure.
- * Sa plage (15 minutes à 30 jours) est vérifiée par `GroupsService`, à l'heure du serveur.
+ * Date de dissolution d'un groupe éphémère ou d'un lien tempo (ISO 8601) ;
+ * `null` : il dure. Sa plage (15 minutes à 30 jours) est vérifiée par le
+ * service, à l'heure du serveur.
  */
-const expiresAtSchema = z.iso
+export const expiresAtSchema = z.iso
   .datetime({ offset: true, error: 'Date de fin invalide' })
   .transform((value) => new Date(value))
   .nullable();
@@ -151,6 +152,14 @@ export type GroupMuteInput = z.infer<typeof groupMuteSchema>;
 
 /** Nouvelle date de dissolution du groupe, ou `null` pour le garder. */
 export const groupLifetimeSchema = z.object({ expiresAt: expiresAtSchema });
+
+/** Demande d'ami : `expiresAt`, amis tempo jusqu'à cette date ; absent, pour de bon. */
+export const addFriendSchema = z
+  .object({ expiresAt: expiresAtSchema.default(null) })
+  .strict()
+  .default({ expiresAt: null });
+
+export type AddFriendInput = z.infer<typeof addFriendSchema>;
 
 export type GroupLifetimeInput = z.infer<typeof groupLifetimeSchema>;
 

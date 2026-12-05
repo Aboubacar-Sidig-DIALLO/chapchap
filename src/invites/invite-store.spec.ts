@@ -19,8 +19,28 @@ describe('InviteStore (invitations éphémères)', () => {
       creatorId: 'alice',
       target: friend,
       expiresAt: now + INVITE_TTL_MS,
+      friendshipExpiresAt: null,
     });
     expect(store.find('token-1', now + INVITE_TTL_MS - 1)).toBe(invite);
+  });
+
+  it('une autre durée d’amitié donne un autre lien, l’ancien cesse de marcher', () => {
+    const store = storeWithTokens();
+    const tonight = now + 6 * 60 * 60 * 1000;
+    store.issue('alice', friend, { now });
+    const passing = store.issue('alice', friend, {
+      friendshipExpiresAt: tonight,
+      now,
+    });
+    expect(passing).toMatchObject({
+      token: 'token-2',
+      friendshipExpiresAt: tonight,
+    });
+    expect(store.find('token-1', now)).toBeUndefined();
+    // Même durée : le même lien est réaffiché.
+    expect(
+      store.issue('alice', friend, { friendshipExpiresAt: tonight, now }),
+    ).toBe(passing);
   });
 
   it('disparaît à l’expiration, comme les messages', () => {

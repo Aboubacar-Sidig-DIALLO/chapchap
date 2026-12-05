@@ -28,6 +28,7 @@ export class SocialEvents {
   private readonly accessRevokedSubject = new Subject<AccessRevoked>();
   private readonly groupUpdatedSubject = new Subject<string>();
   private readonly directBlockSubject = new Subject<DirectBlockChanged>();
+  private readonly directUpdatedSubject = new Subject<string>();
 
   /** À écouter pour fermer les conversations devenues interdites. */
   readonly accessRevoked$ = this.accessRevokedSubject.asObservable();
@@ -44,8 +45,18 @@ export class SocialEvents {
    */
   readonly directBlockChanged$ = this.directBlockSubject.asObservable();
 
+  /**
+   * Un lien tempo a changé (choix de le garder, devenu durable) : les
+   * connexions ouvertes sur cette conversation privée (sa clé) se mettent à jour.
+   */
+  readonly directUpdated$ = this.directUpdatedSubject.asObservable();
+
   directBlockChanged(event: DirectBlockChanged) {
     this.directBlockSubject.next(event);
+  }
+
+  directUpdated(conversationKey: string) {
+    this.directUpdatedSubject.next(conversationKey);
   }
 
   revokeAccess(event: AccessRevoked) {

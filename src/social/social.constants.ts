@@ -24,6 +24,15 @@ export const GROUP_LIFETIME_MIN_MS = 15 * 60 * 1000;
 export const GROUP_LIFETIME_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 /** Fréquence du balayage qui dissout les groupes arrivés à échéance. */
 export const GROUP_EXPIRY_SWEEP_MS = 30 * 1000;
+/**
+ * Amis de passage : leur lien finit à la date choisie, dans la même plage
+ * que les groupes éphémères. Chacun en a au plus 20 à la fois, et tous deux
+ * sont prévenus une heure avant la fin, pour choisir de le garder.
+ */
+export const MAX_TEMPORARY_FRIENDS = 20;
+export const FRIENDSHIP_ENDING_NOTICE_MS = 60 * 60 * 1000;
+/** Fréquence du balayage qui prévient puis dissout les liens de passage. */
+export const FRIENDSHIP_EXPIRY_SWEEP_MS = 30 * 1000;
 /** Fréquence du passage qui fait sonner les appels prévus : à quelques secondes près de l'heure dite. */
 export const SCHEDULED_CALL_SWEEP_MS = 5 * 1000;
 /** Le sujet d'un appel prévu, et ses détails — à garder synchronisés avec le front. */

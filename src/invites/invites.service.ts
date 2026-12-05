@@ -10,9 +10,11 @@ import { AttachmentsService } from '../attachments/attachments.service';
 import { InjectPrisma } from '../database/database.module';
 import type { PrismaClient } from '../generated/prisma/client';
 import { FriendsService } from '../social/friends.service';
+import { friendshipLifetimeError } from '../social/friendship-lifetime';
 import { GroupsService } from '../social/groups.service';
 import { PUBLIC_USER_SELECT } from '../social/social.constants';
 import type { PublicUser } from '../social/social.types';
+import { TemporaryFriendsService } from '../social/temporary-friends.service';
 import { type Invite, InviteStore } from './invite-store';
 import {
   INVITE_VOICE_MAX_MS,
@@ -41,6 +43,10 @@ export interface AcceptedInvite {
   group: { id: string; name: string; memberIds: string[] } | null;
 }
 
+function isoOrNull(timestamp: number | null): string | null {
+  return timestamp === null ? null : new Date(timestamp).toISOString();
+}
+
 /** Ce qu'on dit d'un mot vocal : de quoi l'écouter, sa durée et son onde. */
 function toInviteVoice(attachment: Attachment | null): InviteVoice | null {
   if (!attachment?.voice) return null;
@@ -63,20 +69,35 @@ export class InvitesService {
   constructor(
     @InjectPrisma() private readonly prisma: PrismaClient,
     private readonly friendsService: FriendsService,
+    private readonly temporaryFriends: TemporaryFriendsService,
     private readonly groupsService: GroupsService,
     private readonly attachmentsService: AttachmentsService,
   ) {}
 
-  /** L'invitation de `userId` vers `target` (la même tant qu'elle vaut, sauf `renew`). */
+  /**
+   * L'invitation de `userId` vers `target` (la même tant qu'elle vaut, sauf
+   * `renew`). `friendshipExpiresAt` : une invitation à être amis tempo,
+   * jusqu'à cette date (entre 15 minutes et 30 jours plus tard).
+   */
   async create(
     userId: string,
     target: InviteTarget,
     renew: boolean,
+    friendshipExpiresAt: Date | null = null,
   ): Promise<CreatedInvite> {
     if (target.type === 'group') {
       await this.groupsService.assertCanInvite(userId, target.groupId);
     }
-    return this.toCreated(this.store.issue(userId, target, { renew }));
+    if (friendshipExpiresAt) {
+      const error = friendshipLifetimeError(friendshipExpiresAt);
+      if (error) throw new BadRequestException(error);
+      await this.temporaryFriends.assertRoom(userId);
+    }
+    const invite = this.store.issue(userId, target, {
+      renew,
+      friendshipExpiresAt: friendshipExpiresAt?.getTime() ?? null,
+    });
+    return this.toCreated(invite);
   }
 
   /**
@@ -115,17 +136,24 @@ export class InvitesService {
     const invite = this.findOrGone(token);
     const inviter = await this.inviterOf(invite);
     const expiresAt = new Date(invite.expiresAt).toISOString();
+    const friendshipExpiresAt = isoOrNull(invite.friendshipExpiresAt);
     const isOwn = invite.creatorId === userId;
 
     if (invite.target.type === 'friend') {
-      const isFriend =
-        !isOwn &&
-        (await this.friendsService.areAllFriends(userId, [inviter.id]));
+      const current = isOwn
+        ? null
+        : await this.friendsService.liveFriendship(userId, inviter.id);
+      // Déjà amis pour de bon, ou déjà tempo face à une invitation tempo.
+      // Amis tempo face à une invitation durable : l'accepter rend l'amitié durable.
+      const isDone =
+        current !== null &&
+        (current.expiresAt === null || friendshipExpiresAt !== null);
       return {
         inviter,
         group: null,
         expiresAt,
-        status: isOwn ? 'own' : isFriend ? 'done' : 'pending',
+        friendshipExpiresAt,
+        status: isOwn ? 'own' : isDone ? 'done' : 'pending',
         voice: this.voiceOf(invite),
       };
     }
@@ -137,6 +165,7 @@ export class InvitesService {
       inviter,
       group: { ...shown, memberCount: memberIds.length },
       expiresAt,
+      friendshipExpiresAt: null,
       status: isOwn ? 'own' : memberIds.includes(userId) ? 'done' : 'pending',
       voice: this.voiceOf(invite),
     };
@@ -153,9 +182,11 @@ export class InvitesService {
     const inviter = await this.inviterOf(invite);
 
     if (invite.target.type === 'friend') {
+      const end = invite.friendshipExpiresAt;
       const { changed } = await this.friendsService.befriend(
         userId,
         inviter.id,
+        end === null ? null : new Date(end),
       );
       return {
         conversation: { type: 'direct', userId: inviter.id },
@@ -197,6 +228,7 @@ export class InvitesService {
       token: invite.token,
       target: invite.target,
       expiresAt: new Date(invite.expiresAt).toISOString(),
+      friendshipExpiresAt: isoOrNull(invite.friendshipExpiresAt),
       voice: this.voiceOf(invite),
     };
   }
