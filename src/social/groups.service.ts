@@ -15,7 +15,6 @@ import {
   ConversationAccessService,
   groupKey,
 } from './conversation-access.service';
-import { FriendsService } from './friends.service';
 import { lifetimeError } from './group-lifetime';
 import { type MuteDuration, muteFor, toGroupMute } from './group-mute';
 import { scheduledCallError } from './scheduled-call';
@@ -210,7 +209,6 @@ export class GroupsService {
 
   constructor(
     @InjectPrisma() private readonly prisma: PrismaClient,
-    private readonly friendsService: FriendsService,
     private readonly ongoingCalls: OngoingCallsService,
     private readonly groupPhotos: GroupPhotosService,
     private readonly groupVoices: GroupVoicesService,
@@ -334,8 +332,9 @@ export class GroupsService {
   }
 
   /**
-   * Crée un groupe dont le créateur est le propriétaire, et seul membre : ses
-   * amis choisis y sont invités, ils le rejoindront en acceptant. Avec
+   * Crée un groupe dont le créateur est le propriétaire, et seul membre : les
+   * personnes choisies (amies ou non) y sont invitées et n'entrent qu'en
+   * acceptant. Sans invitation, le groupe naît avec son seul créateur. Avec
    * `expiresAt`, il est éphémère : il se dissoudra tout seul à cette date.
    * Il peut se présenter : quelques mots (`description`), et/ou un vocal déjà
    * envoyé (`voiceAttachmentId`), gardé pour de bon.
@@ -344,7 +343,10 @@ export class GroupsService {
     const { name, memberIds, expiresAt, description, voiceAttachmentId } =
       input;
     if (expiresAt) assertLifetime(expiresAt);
-    const friendIds = await this.validFriendIds(userId, memberIds);
+    // Amis ou non ; liste vide : le groupe naît avec son seul créateur.
+    const inviteeIds = await this.validInviteeIds(userId, memberIds, {
+      allowEmpty: true,
+    });
     // Vérifiée et copiée avant la création : un vocal refusé n'en laisse aucune trace.
     const voice = voiceAttachmentId
       ? await this.groupVoices.adopt(voiceAttachmentId)
@@ -361,7 +363,7 @@ export class GroupsService {
           ownerId: userId,
           members: { create: { userId } },
           invitations: {
-            create: friendIds.map((inviteeId) => ({
+            create: inviteeIds.map((inviteeId) => ({
               inviteeId,
               inviterId: userId,
             })),
@@ -378,7 +380,7 @@ export class GroupsService {
     }
     return {
       group: this.toSummary(group, userId),
-      invitedIds: friendIds,
+      invitedIds: inviteeIds,
       joinedIds: [],
     };
   }
@@ -1002,11 +1004,17 @@ export class GroupsService {
 
   /**
    * Personnes à inviter dans un groupe, amies ou non : des comptes qui
-   * existent, sans doublon ni `userId` lui-même.
+   * existent, sans doublon ni `userId` lui-même. `allowEmpty` : création
+   * d'un groupe sans invitation (le créateur reste seul membre).
    */
-  private async validInviteeIds(userId: string, memberIds: string[]) {
+  private async validInviteeIds(
+    userId: string,
+    memberIds: string[],
+    { allowEmpty = false }: { allowEmpty?: boolean } = {},
+  ) {
     const inviteeIds = [...new Set(memberIds)].filter((id) => id !== userId);
     if (inviteeIds.length === 0) {
+      if (allowEmpty) return [];
       throw new BadRequestException('Choisissez au moins une personne');
     }
     const count = await this.prisma.user.count({
@@ -1018,18 +1026,6 @@ export class GroupsService {
       );
     }
     return inviteeIds;
-  }
-
-  /** Amis de `userId` à mettre dans un groupe (sans doublon ni lui-même). */
-  private async validFriendIds(userId: string, memberIds: string[]) {
-    const friendIds = [...new Set(memberIds)].filter((id) => id !== userId);
-    if (friendIds.length === 0) {
-      throw new BadRequestException('Choisissez au moins un ami');
-    }
-    if (!(await this.friendsService.areAllFriends(userId, friendIds))) {
-      throw new BadRequestException('Vous ne pouvez ajouter que vos amis');
-    }
-    return friendIds;
   }
 
   /**

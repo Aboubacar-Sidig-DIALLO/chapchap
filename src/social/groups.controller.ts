@@ -87,8 +87,9 @@ export class GroupsController {
   }
 
   /**
-   * `POST /groups` : crée un groupe et y invite des amis, prévenus en temps
-   * réel ; ils le rejoindront en acceptant.
+   * `POST /groups` : crée un groupe ; les personnes choisies (amies ou non)
+   * sont invitées et prévenues en temps réel, elles n'entrent qu'en
+   * acceptant. Sans invitation, le créateur reste seul membre.
    */
   @Post()
   async create(

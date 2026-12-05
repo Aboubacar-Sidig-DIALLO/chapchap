@@ -25,13 +25,13 @@ export const groupsFeatures: FeatureDoc[] = [
     ],
     functional: {
       overview: [
-        'Un utilisateur crée un groupe en lui donnant un **nom** et en cochant des amis : il en devient le **propriétaire** et le seul membre ; ses amis reçoivent une invitation et n’entrent qu’en l’acceptant. Le groupe peut recevoir une photo, une présentation écrite ou vocale et, au choix, une date de fin (groupe éphémère).',
+        'Un utilisateur crée un groupe en lui donnant un **nom** : il en devient le **propriétaire** et le seul membre. Il peut inviter tout de suite des **personnes**, amies ou non, qui n’entrent qu’en acceptant ; il peut aussi le créer **seul**. Le groupe peut recevoir une photo, une présentation écrite ou vocale et, au choix, une date de fin (groupe éphémère).',
         'Chaque groupe a trois rôles : le **propriétaire** (toujours membre, il modifie tout), les **administrateurs** (ils invitent des membres, répondent aux demandes et suppriment des messages) et les **membres**. La fiche du groupe, ouverte depuis l’accueil ou l’en-tête de la conversation, montre à chacun ce qu’il peut faire et masque le reste.',
         'Chacun peut quitter le groupe. Le propriétaire qui part désigne d’abord son successeur ; le dernier membre à partir supprime le groupe.',
       ],
       rules: [
         'Le nom est obligatoire, ses espaces superflus sont retirés, et il tient en 40 caractères au plus (`GROUP_NAME_MAX_LENGTH`).',
-        'À la création, on ne peut cocher que des **amis**, au moins un, et 49 au plus : un groupe compte au plus 50 membres, créateur compris (`GROUP_MAX_MEMBERS`).',
+        'À la création, on peut inviter 0 à 49 personnes (**amies ou non**) : un groupe compte au plus 50 membres, créateur compris (`GROUP_MAX_MEMBERS`). Sans invitation, le créateur reste seul membre.',
         'Seul le propriétaire renomme le groupe, change ou retire sa photo, règle les rôles et les autorisations et retire un membre ; les administrateurs n’ont que le droit d’inviter, de répondre aux demandes et de supprimer des messages.',
         'La photo est recadrée en carré de 512 px et convertie en JPEG par le navigateur ; le serveur n’accepte que JPEG, PNG ou WebP (reconnus à leur signature) de 2 Mo au plus.',
         'Le propriétaire ne peut pas se retirer lui-même du groupe : pour partir, il le quitte.',
@@ -45,8 +45,8 @@ export const groupsFeatures: FeatureDoc[] = [
           title: 'Créer un groupe',
           steps: [
             'Sur l’accueil, l’utilisateur ouvre « Nouveau groupe ».',
-            'Il saisit un nom, ajoute s’il le veut une présentation et une durée, puis coche des amis.',
-            'Il valide : le groupe apparaît dans sa liste, ses amis reçoivent une invitation (notification et annonce sur l’accueil).',
+            'Il saisit un nom, ajoute s’il le veut une présentation et une durée, puis invite des personnes (amies ou non) — ou valide sans invitation.',
+            'Il valide : le groupe apparaît dans sa liste ; les personnes choisies reçoivent une invitation (notification et annonce sur l’accueil).',
           ],
         },
         {
@@ -87,7 +87,7 @@ export const groupsFeatures: FeatureDoc[] = [
           method: 'POST',
           path: '/groups',
           description:
-            'Crée le groupe (`name`, `memberIds`, `expiresAt`, `description`, `voiceAttachmentId`) et invite les amis choisis.',
+            'Crée le groupe (`name`, `memberIds`, `expiresAt`, `description`, `voiceAttachmentId`) et invite les personnes choisies (amies ou non) ; `memberIds` peut être vide.',
         },
         {
           method: 'PATCH',
@@ -1203,26 +1203,34 @@ export const groupsFeatures: FeatureDoc[] = [
     title: 'Inviter une personne qui n’est pas un ami',
     category: 'groups',
     summary:
-      'Le propriétaire et les administrateurs peuvent inviter dans le groupe n’importe quelle personne trouvée par son nom, amie ou non.',
+      'À la création comme ensuite, on peut inviter n’importe quelle personne trouvée par son nom, amie ou non ; un groupe peut aussi naître sans invitation.',
     status: 'stable',
     since: '2026-12-01',
     audience: ['group-owner', 'group-admin'],
     tags: ['groupe', 'inviter', 'non-ami', 'recherche', 'membre'],
     functional: {
       overview: [
-        'Dans l’écran « Ajouter des membres » de la fiche, les amis sont proposés d’abord ; une recherche par nom permet d’inviter **n’importe qui**, sans être ami. La personne reçoit une invitation et n’entre dans le groupe que si elle l’accepte.',
+        'À la création comme depuis « Ajouter des membres », les amis sont proposés d’abord ; une recherche par nom permet d’inviter **n’importe qui**, sans être ami. La personne reçoit une invitation et n’entre dans le groupe que si elle l’accepte. Un groupe peut aussi naître sans invitation.',
       ],
       rules: [
-        'Disponible pour le propriétaire et les administrateurs (le même droit que pour inviter des amis).',
-        'Membres et personnes déjà invitées ne sont pas proposés.',
+        'Création : ouverte à tout utilisateur ; invitation à la création optionnelle.',
+        'Après création : disponible pour le propriétaire et les administrateurs.',
+        'Membres et personnes déjà invitées ne sont pas proposés (écran d’ajout).',
         'Les personnes cochées le restent d’une recherche à l’autre, affichées en tête.',
         'La sélection est bloquée quand membres, invitations et cochés atteignent 50.',
-        'Le serveur vérifie seulement que les comptes existent, sans exiger d’amitié.',
-        'À la création d’un groupe, en revanche, seuls des amis peuvent être invités.',
+        'Le serveur vérifie seulement que les comptes existent, sans exiger d’amitié (`validInviteeIds`).',
       ],
       scenarios: [
         {
-          title: 'Inviter un collègue',
+          title: 'Créer un groupe avec un collègue non ami',
+          steps: [
+            'Sur l’accueil, l’utilisateur ouvre « Nouveau groupe ».',
+            'Il cherche « Martin », coche la personne, puis touche « Créer et inviter ».',
+            'Martin reçoit l’invitation et rejoint le groupe en l’acceptant.',
+          ],
+        },
+        {
+          title: 'Inviter un collègue depuis la fiche',
           steps: [
             'L’administrateur ouvre « Ajouter des membres ».',
             'Il cherche « Martin », coche la personne trouvée, puis touche « Inviter ».',
@@ -1234,17 +1242,24 @@ export const groupsFeatures: FeatureDoc[] = [
         'Un compte supprimé entre-temps : « Certaines de ces personnes n’ont plus de compte ».',
         'Tous les choisis sont déjà membres : « Ces personnes font déjà partie du groupe ».',
         'Recherche sans résultat : « Personne d’autre ne s’appelle … ici ».',
+        'Création sans invitation : le groupe apparaît avec son seul créateur.',
       ],
     },
     technical: {
       overview: [
-        '`GroupsService.invite` utilise `validInviteeIds` (comptes existants, sans doublon ni soi-même) à la place de `validFriendIds`, qui reste utilisé par `create`. La recherche de personnes réutilise `GET /users/search`.',
+        '`GroupsService.create` et `invite` passent tous deux par `validInviteeIds` (comptes existants, sans doublon ni soi-même) ; la création autorise une liste vide (`allowEmpty`). La recherche réutilise `GET /users/search`.',
       ],
       endpoints: [
         {
           method: 'GET',
           path: '/users/search?q=',
           description: 'Personnes dont le nom correspond, amies ou non.',
+        },
+        {
+          method: 'POST',
+          path: '/groups',
+          description:
+            'Crée le groupe et invite les personnes choisies (`memberIds` peut être vide).',
         },
         {
           method: 'POST',
@@ -1261,7 +1276,7 @@ export const groupsFeatures: FeatureDoc[] = [
         },
       ],
       models: ['GroupInvitation', 'User'],
-      routes: ['/groupes/[groupId]'],
+      routes: ['/', '/groupes/[groupId]'],
       constants: [
         {
           name: 'SEARCH_MIN_LENGTH',
@@ -1280,17 +1295,18 @@ export const groupsFeatures: FeatureDoc[] = [
         },
       ],
       security: [
-        'Le rôle `manager` (propriétaire ou administrateur) et l’absence de verrou sont vérifiés en base, dans la transaction.',
+        'Le rôle `manager` (propriétaire ou administrateur) et l’absence de verrou sont vérifiés en base pour l’invitation post-création.',
         'Une invitation n’ajoute personne : le consentement de l’invité reste nécessaire.',
+        'Les identifiants inconnus ou soi-même sont rejetés ; la liste vide n’est acceptée qu’à la création.',
       ],
     },
     implementation: {
       overview: [
-        '`InviteFriends` combine la liste d’amis et une recherche (`usePeopleSearch`) avec annulation des requêtes dépassées. La sélection est une `Map` pour garder les personnes cochées hors de la liste affichée.',
+        '`PeopleInvitePicker` + `usePeopleSearch` servent la création (`CreateGroupDialog`) et l’ajout (`InviteFriends`) : amis d’abord, recherche pour tout le monde, sélection en `Map`.',
       ],
       flow: [
-        'La saisie stabilisée déclenche `GET /users/search` ; les résultats sont filtrés des membres et des invités.',
-        'L’utilisateur coche des personnes puis envoie `POST /groups/:groupId/invitations`.',
+        'La saisie stabilisée déclenche `GET /users/search` ; à l’ajout, les résultats sont filtrés des membres et des invités.',
+        'L’utilisateur coche des personnes puis envoie `POST /groups` ou `POST /groups/:groupId/invitations`.',
         '`validInviteeIds` vérifie que les comptes existent ; la suite est celle d’une invitation ordinaire.',
       ],
       decisions: [
@@ -1300,31 +1316,36 @@ export const groupsFeatures: FeatureDoc[] = [
             'Depuis que l’entrée se fait sur invitation acceptée, exiger d’être ami n’est plus nécessaire pour protéger les personnes.',
         },
         {
-          choice: 'Garder l’exigence d’amitié à la création.',
+          choice: 'Même sélecteur à la création et à l’ajout.',
           reason:
-            'Le formulaire de création reste simple (des amis cochés) ; l’ouverture se fait ensuite depuis la fiche.',
+            'Un groupe n’est pas réservé aux amis : créer seul ou inviter un non-ami doit être aussi simple qu’inviter depuis la fiche.',
         },
       ],
       files: [
         {
           repo: 'backend',
           path: 'src/social/groups.service.ts',
-          role: '`invite` et `validInviteeIds`.',
+          role: '`create`, `invite` et `validInviteeIds`.',
         },
         {
           repo: 'backend',
-          path: 'src/social/groups.controller.ts',
-          role: 'Route d’invitation et annonces.',
+          path: 'src/social/social.schemas.ts',
+          role: '`createMemberIdsSchema` (0…49) et `inviteeIdsSchema`.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/social/components/people-invite-picker.tsx',
+          role: 'Sélecteur partagé amis + recherche.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/social/components/create-group-dialog.tsx',
+          role: 'Création toujours possible, invitations optionnelles.',
         },
         {
           repo: 'frontend',
           path: 'src/features/social/components/group-info/invite-friends.tsx',
-          role: 'Écran « Ajouter des membres », amis et recherche.',
-        },
-        {
-          repo: 'frontend',
-          path: 'src/features/social/components/search-field.tsx',
-          role: 'Champ de recherche réutilisé.',
+          role: 'Écran « Ajouter des membres ».',
         },
       ],
     },

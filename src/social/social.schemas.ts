@@ -33,10 +33,18 @@ const groupNameSchema = z
       .max(GROUP_NAME_MAX_LENGTH, 'Nom de groupe trop long'),
   );
 
-/** Amis à mettre dans un groupe. */
-const memberIdsSchema = z
-  .array(idSchema, { error: 'Choisissez au moins un ami' })
-  .min(1, 'Choisissez au moins un ami')
+/** Personnes à inviter après création : au moins une, amies ou non. */
+const inviteeIdsSchema = z
+  .array(idSchema, { error: 'Choisissez au moins une personne' })
+  .min(1, 'Choisissez au moins une personne')
+  .max(GROUP_MAX_MEMBERS - 1, 'Trop de membres');
+
+/**
+ * Membres proposés à la création : 0 (groupe créé seul) jusqu'au plafond,
+ * amies ou non. Le créateur n'y figure pas.
+ */
+const createMemberIdsSchema = z
+  .array(idSchema, { error: 'Liste de membres invalide' })
   .max(GROUP_MAX_MEMBERS - 1, 'Trop de membres');
 
 /**
@@ -80,7 +88,7 @@ const ONE_OR_THE_OTHER = {
 export const createGroupSchema = z
   .object({
     name: groupNameSchema,
-    memberIds: memberIdsSchema,
+    memberIds: createMemberIdsSchema,
     expiresAt: expiresAtSchema.default(null),
     ...groupPresentationFields,
   })
@@ -102,7 +110,7 @@ export type GroupDescriptionInput = z.infer<
 >;
 
 /** Amis à inviter dans un groupe : ils y entreront en acceptant. */
-export const inviteToGroupSchema = z.object({ memberIds: memberIdsSchema });
+export const inviteToGroupSchema = z.object({ memberIds: inviteeIdsSchema });
 
 export type InviteToGroupInput = z.infer<typeof inviteToGroupSchema>;
 
