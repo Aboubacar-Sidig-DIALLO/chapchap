@@ -22,7 +22,12 @@ import {
   type AddFriendInput,
 } from './social.schemas';
 import { toPublicUser } from './social.utils';
-import type { FriendsOverview, Relation, SearchResult } from './social.types';
+import type {
+  FriendLink,
+  FriendsOverview,
+  Relation,
+  SearchResult,
+} from './social.types';
 import { TemporaryFriendsService } from './temporary-friends.service';
 
 /** Routes réservées aux utilisateurs connectés (garde globale de Better Auth). */
@@ -52,8 +57,8 @@ export class FriendsController {
 
   /**
    * `POST /friends/:userId` : envoie une demande (pour de bon, ou tempo
-   * jusqu'à `expiresAt`), ou accepte celle reçue, à ses conditions.
-   * L'autre personne en est prévenue en temps réel.
+   * jusqu'à `expiresAt`, avec un mot écrit ou vocal), ou accepte celle
+   * reçue, à ses conditions. L'autre personne en est prévenue en temps réel.
    */
   @Post('friends/:userId')
   @HttpCode(200)
@@ -61,30 +66,33 @@ export class FriendsController {
     @Session() session: UserSession,
     @Param('userId', new ZodValidationPipe(idSchema)) userId: string,
     @Body(new ZodValidationPipe(addFriendSchema)) body: AddFriendInput,
-  ): Promise<{ relation: Relation }> {
+  ): Promise<FriendLink> {
     const me = session.user.id;
-    const { relation, changed } = await this.friendsService.addFriend(
-      me,
-      userId,
-      body.expiresAt,
-    );
+    const outcome = await this.friendsService.addFriend(me, userId, body);
 
-    if (changed) {
+    if (outcome.changed) {
       const user = toPublicUser(session.user);
       this.socialGateway.notifyChange(
         [userId],
-        relation === 'friend'
+        outcome.relation === 'friend'
           ? { type: 'friend-accepted', user }
           : {
               type: 'friend-request',
               user,
-              expiresAt: body.expiresAt?.toISOString() ?? null,
+              expiresAt: outcome.expiresAt,
+              message: outcome.message,
+              hasVoice: outcome.voice !== null,
             },
       );
       // Mes autres onglets et appareils se mettent à jour, sans annonce.
       this.socialGateway.notifyChange([me]);
     }
-    return { relation };
+    return {
+      relation: outcome.relation,
+      expiresAt: outcome.expiresAt,
+      message: outcome.message,
+      voice: outcome.voice,
+    };
   }
 
   /**

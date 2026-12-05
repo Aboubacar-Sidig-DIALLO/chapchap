@@ -4,6 +4,7 @@ import {
   CALL_DESCRIPTION_MAX_LENGTH,
   CALL_TITLE_MAX_LENGTH,
   GROUP_MAX_MEMBERS,
+  FRIEND_NOTE_MAX_LENGTH,
   GROUP_DESCRIPTION_MAX_LENGTH,
   GROUP_NAME_MAX_LENGTH,
   SEARCH_MAX_LENGTH,
@@ -161,11 +162,37 @@ export type GroupMuteInput = z.infer<typeof groupMuteSchema>;
 /** Nouvelle date de dissolution du groupe, ou `null` pour le garder. */
 export const groupLifetimeSchema = z.object({ expiresAt: expiresAtSchema });
 
-/** Demande d'ami : `expiresAt`, amis tempo jusqu'à cette date ; absent, pour de bon. */
+/**
+ * Mot joint à une demande : une ligne, espaces superflus retirés ; vide, aucun.
+ * Ignoré quand on accepte une demande déjà reçue (on accepte la sienne).
+ */
+const friendNoteSchema = z
+  .string({ error: 'Message invalide' })
+  .trim()
+  .transform((text) => text.replace(/\s+/g, ' '))
+  .pipe(
+    z.string().max(FRIEND_NOTE_MAX_LENGTH, {
+      error: `Le message tient en ${FRIEND_NOTE_MAX_LENGTH} caractères`,
+    }),
+  )
+  .transform((text) => text || null);
+
+/**
+ * Demande d'ami. `expiresAt` : amis tempo jusqu'à cette date ; absent, pour de bon.
+ * Un mot, écrit (`message`) ou vocal (`voiceAttachmentId`, déjà envoyé), l'un
+ * ou l'autre, facultatif. Les deux à la fois sont refusés.
+ */
 export const addFriendSchema = z
-  .object({ expiresAt: expiresAtSchema.default(null) })
+  .object({
+    expiresAt: expiresAtSchema.default(null),
+    message: friendNoteSchema.nullable().default(null),
+    voiceAttachmentId: idSchema.nullable().default(null),
+  })
   .strict()
-  .default({ expiresAt: null });
+  .refine((input) => !(input.message && input.voiceAttachmentId), {
+    error: 'Écrivez votre message ou enregistrez-le, pas les deux',
+  })
+  .default({ expiresAt: null, message: null, voiceAttachmentId: null });
 
 export type AddFriendInput = z.infer<typeof addFriendSchema>;
 

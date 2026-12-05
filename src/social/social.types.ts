@@ -20,14 +20,20 @@ export type Relation =
   /** Je lui ai envoyé une demande. */
   | 'outgoing';
 
-export interface SearchResult extends PublicUser {
+/** Mot joint à une demande d'ami : une ligne, ou un vocal, jamais les deux. */
+export interface FriendNote {
+  message: string | null;
+  voice: GroupVoiceDescription | null;
+}
+
+export interface SearchResult extends PublicUser, FriendNote {
   relation: Relation;
   /** Lien (ou demande) tempo : sa fin (ISO 8601) ; `null` : pour de bon, ou aucun lien. */
   expiresAt: string | null;
 }
 
 /** Une demande d'ami en attente ; `expiresAt` : amis tempo jusqu'à cette date, une fois acceptée. */
-export interface FriendRequest extends PublicUser {
+export interface FriendRequest extends PublicUser, FriendNote {
   expiresAt: string | null;
 }
 
@@ -279,10 +285,28 @@ export interface FriendshipChange {
   changed: boolean;
 }
 
+/** Ce que `POST /friends/:userId` renvoie : le lien, et le mot s'il s'agit d'une demande. */
+export interface FriendLink extends FriendNote {
+  relation: Relation;
+  /** Fin du lien tempo (ISO 8601) ; `null` : pour de bon, ou plus de lien. */
+  expiresAt: string | null;
+}
+
+/** Résultat interne d'une demande envoyée ou acceptée. */
+export interface FriendRequestOutcome extends FriendshipChange, FriendLink {}
+
 /** Événement à signaler à l'utilisateur concerné, en plus de la mise à jour de ses listes. */
 export type SocialNotice =
   /** `expiresAt` (ISO 8601) : une proposition d'amis tempo, jusqu'à cette date. */
-  | { type: 'friend-request'; user: PublicUser; expiresAt: string | null }
+  | {
+      type: 'friend-request';
+      user: PublicUser;
+      expiresAt: string | null;
+      /** La ligne jointe ; `null` sans texte (un vocal est alors signalé par `hasVoice`). */
+      message: string | null;
+      /** Un vocal accompagne la demande. Son fichier n'est pas dans l'annonce : les listes le portent. */
+      hasVoice: boolean;
+    }
   | { type: 'friend-accepted'; user: PublicUser }
   /**
    * Votre lien tempo avec `user` finit bientôt (`expiresAt`, ISO 8601) :

@@ -1242,7 +1242,7 @@ export const liveFeatures: FeatureDoc[] = [
         'Serveur arrêté à l’heure prévue : un passage au démarrage fait sonner les appels en retard.',
         'Deux passages simultanés : l’appel n’est retiré, et donc ne sonne, qu’une seule fois.',
         'Vocal de détails expiré ou hors durée : « Ce vocal n’est plus disponible : enregistrez-le à nouveau » ou « Ce vocal dure 60 secondes au plus ».',
-        'Format audio non reconnu par sa signature (ni WebM, ni Ogg, ni MP4) : refusé.',
+        'Format audio non reconnu par sa signature (ni WebM, ni Ogg, ni MP4, ni WAV) : refusé.',
         'Annuler alors qu’aucun appel n’est prévu : « Aucun appel n’est prévu dans ce groupe ».',
       ],
     },

@@ -11,6 +11,7 @@ import {
 } from '../generated/prisma/client';
 import { PrismaClientKnownRequestError } from '../generated/prisma/internal/prismaNamespace';
 import { directKey } from './conversation-access.service';
+import { CLEARED_FRIEND_NOTE, friendNoteColumns, friendNoteView } from './friend-note';
 import {
   endingNoticeAtStart,
   friendshipKeepField,
@@ -18,14 +19,18 @@ import {
   LASTING,
   notExpired,
 } from './friendship-lifetime';
+import { GroupVoicesService } from './group-voices.service';
 import { OngoingCallsService } from './ongoing-calls.service';
 import { friendshipPinField } from './pins';
 import { PresenceService } from './presence.service';
 import { PUBLIC_USER_SELECT, SEARCH_MAX_RESULTS } from './social.constants';
 import { escapeLike, pairOf } from './social.utils';
 import { TemporaryFriendsService } from './temporary-friends.service';
+import type { AddFriendInput } from './social.schemas';
 import type {
   Blocking,
+  FriendLink,
+  FriendRequestOutcome,
   FriendshipChange,
   FriendsOverview,
   PublicUser,
@@ -57,6 +62,7 @@ export class FriendsService {
     private readonly presence: PresenceService,
     private readonly ongoingCalls: OngoingCallsService,
     private readonly temporaryFriends: TemporaryFriendsService,
+    private readonly groupVoices: GroupVoicesService,
   ) {}
 
   /** Tous ceux qui ont un lien avec `userId` : amis et demandes en cours, dans les deux sens. */
@@ -117,10 +123,10 @@ export class FriendsService {
 
     return users.map((user) => {
       const friendship = byOtherId.get(user.id) ?? null;
+      const relation = relationOf(friendship, userId);
       return {
         ...user,
-        relation: relationOf(friendship, userId),
-        expiresAt: friendship?.expiresAt?.toISOString() ?? null,
+        ...linkOf(friendship, relation),
       };
     });
   }
@@ -179,10 +185,8 @@ export class FriendsService {
         });
         continue;
       }
-      const request = {
-        ...other,
-        expiresAt: friendship.expiresAt?.toISOString() ?? null,
-      };
+      const { expiresAt, message, voice } = linkOf(friendship, relation);
+      const request = { ...other, expiresAt, message, voice };
       if (relation === 'incoming') overview.incoming.push(request);
       else overview.outgoing.push(request);
     }
@@ -194,15 +198,16 @@ export class FriendsService {
   }
 
   /**
-   * Demande `otherId` en ami : pour de bon, ou tempo jusqu'à `expiresAt`.
-   * S'il nous avait déjà fait une demande, c'est une acceptation, à ses
-   * conditions : vous devenez amis, pour la durée qu'il a proposée.
+   * Demande `otherId` en ami : pour de bon, ou tempo jusqu'à `expiresAt`,
+   * avec un mot écrit ou vocal, facultatif. S'il nous avait déjà fait une
+   * demande, c'est une acceptation, à ses conditions : le mot qu'on enverrait
+   * est ignoré, et le sien disparaît avec la demande.
    */
   async addFriend(
     userId: string,
     otherId: string,
-    expiresAt: Date | null = null,
-  ): Promise<FriendshipChange> {
+    input: AddFriendInput,
+  ): Promise<FriendRequestOutcome> {
     if (otherId === userId) {
       throw new BadRequestException(
         'Vous ne pouvez pas vous ajouter vous-même',
@@ -216,33 +221,47 @@ export class FriendsService {
 
     const now = new Date();
     const pair = pairOf(userId, otherId);
+    const { expiresAt } = input;
     // Une demande tempo échue, pas encore balayée, ne compte plus. Un lien
     // échu, lui, attend le balayage, qui ferme aussi la conversation.
-    await this.prisma.friendship.deleteMany({
-      where: {
-        ...pair,
-        status: FriendshipStatus.PENDING,
-        expiresAt: { lte: now },
-      },
-    });
+    await this.forgetStaleRequest(pair, now);
     const existing = await this.prisma.friendship.findUnique({
       where: { userAId_userBId: pair },
     });
 
     if (!existing) {
       await this.assertTempoRequest(userId, otherId, expiresAt, now);
+      // Vérifié avant l'enregistrement : un vocal refusé n'en laisse aucune trace.
+      const voice = input.voiceAttachmentId
+        ? await this.groupVoices.adoptFriendNote(input.voiceAttachmentId)
+        : null;
+      const note = friendNoteView(friendNoteColumns(input.message, voice));
       try {
         await this.prisma.friendship.create({
-          data: { ...pair, requesterId: userId, expiresAt },
+          data: {
+            ...pair,
+            requesterId: userId,
+            expiresAt,
+            ...friendNoteColumns(input.message, voice),
+          },
         });
-        return { relation: 'outgoing', changed: true };
       } catch (error) {
+        await this.groupVoices.removeFriendNote(voice?.file ?? null);
         // Demande croisée au même instant : on repart du lien créé par l'autre.
         if (isUniqueViolation(error)) {
-          return this.addFriend(userId, otherId, expiresAt);
+          return this.addFriend(userId, otherId, input);
         }
         throw error;
       }
+      if (input.voiceAttachmentId) {
+        await this.groupVoices.discardUpload(input.voiceAttachmentId);
+      }
+      return {
+        relation: 'outgoing',
+        changed: true,
+        expiresAt: expiresAt?.toISOString() ?? null,
+        ...note,
+      };
     }
 
     if (relationOf(existing, userId) === 'incoming') {
@@ -253,11 +272,42 @@ export class FriendsService {
         data: {
           status: FriendshipStatus.ACCEPTED,
           endingNoticeAt: end && endingNoticeAtStart(end, now),
+          ...CLEARED_FRIEND_NOTE,
         },
       });
-      return { relation: 'friend', changed: true };
+      await this.groupVoices.removeFriendNote(existing.messageVoice);
+      return {
+        relation: 'friend',
+        changed: true,
+        expiresAt: end?.toISOString() ?? null,
+        message: null,
+        voice: null,
+      };
     }
-    return { relation: relationOf(existing, userId), changed: false };
+    return {
+      changed: false,
+      ...linkOf(existing, relationOf(existing, userId)),
+    };
+  }
+
+  /** Efface une demande tempo échue entre ces deux personnes, et son vocal. */
+  private async forgetStaleRequest(
+    pair: { userAId: string; userBId: string },
+    now: Date,
+  ) {
+    const where = {
+      ...pair,
+      status: FriendshipStatus.PENDING,
+      expiresAt: { lte: now },
+    };
+    const stale = await this.prisma.friendship.findMany({
+      where,
+      select: { messageVoice: true },
+    });
+    await this.prisma.friendship.deleteMany({ where });
+    await Promise.all(
+      stale.map((row) => this.groupVoices.removeFriendNote(row.messageVoice)),
+    );
   }
 
   /** Une nouvelle demande tempo : une durée permise, et de la place des deux côtés. */
@@ -325,6 +375,10 @@ export class FriendsService {
     }
 
     const now = new Date();
+    const storedNote = await this.prisma.friendship.findUnique({
+      where: { userAId_userBId: pair },
+      select: { messageVoice: true },
+    });
     if (expiresAt)
       await this.temporaryFriends.assertRoom(userId, inviterId, now);
     const lifetime = {
@@ -346,9 +400,15 @@ export class FriendsService {
           status: FriendshipStatus.ACCEPTED,
           ...lifetime,
         },
-        update: { status: FriendshipStatus.ACCEPTED, ...lifetime },
+        update: {
+          status: FriendshipStatus.ACCEPTED,
+          ...lifetime,
+          ...CLEARED_FRIEND_NOTE,
+        },
       }),
     ]);
+    // Une demande en cours, acceptée par l'invitation, n'emporte pas son mot.
+    await this.groupVoices.removeFriendNote(storedNote?.messageVoice ?? null);
     return { relation: 'friend', changed: true };
   }
 
@@ -360,13 +420,21 @@ export class FriendsService {
     userId: string,
     otherId: string,
   ): Promise<FriendshipChange> {
+    const pair = pairOf(userId, otherId);
+    const storedNote = await this.prisma.friendship.findUnique({
+      where: { userAId_userBId: pair },
+      select: { messageVoice: true },
+    });
     // Plus amis : un blocage entre eux n'a plus d'objet, il part avec l'amitié.
     const [{ count }] = await this.prisma.$transaction([
-      this.prisma.friendship.deleteMany({ where: pairOf(userId, otherId) }),
+      this.prisma.friendship.deleteMany({ where: pair }),
       this.prisma.userBlock.deleteMany({
         where: blocksBetween(userId, otherId),
       }),
     ]);
+    if (count > 0) {
+      await this.groupVoices.removeFriendNote(storedNote?.messageVoice ?? null);
+    }
     return { relation: 'none', changed: count > 0 };
   }
 
@@ -427,6 +495,30 @@ function blocksBetween(userId: string, otherId: string) {
       { blockerId: userId, blockedId: otherId },
       { blockerId: otherId, blockedId: userId },
     ],
+  };
+}
+
+/** Fin du lien et mot de la demande, vus par l'un des deux. Rien sur une amitié : le mot est parti. */
+function linkOf(
+  friendship: {
+    status: FriendshipStatus;
+    expiresAt: Date | null;
+    message: string | null;
+    messageVoice: string | null;
+    messageVoiceMs: number | null;
+    messageVoiceWaveform: number[];
+  } | null,
+  relation: Relation,
+): FriendLink {
+  const pending = relation === 'incoming' || relation === 'outgoing';
+  const note =
+    friendship && pending
+      ? friendNoteView(friendship)
+      : { message: null, voice: null };
+  return {
+    relation,
+    expiresAt: friendship?.expiresAt?.toISOString() ?? null,
+    ...note,
   };
 }
 

@@ -13,6 +13,7 @@ import {
   LASTING,
   TEMPORARY_LIMIT_ERRORS,
 } from './friendship-lifetime';
+import { GroupVoicesService } from './group-voices.service';
 import {
   FRIENDSHIP_ENDING_NOTICE_MS,
   MAX_TEMPORARY_FRIENDS,
@@ -63,7 +64,10 @@ const PAIR_SELECT = {
  */
 @Injectable()
 export class TemporaryFriendsService {
-  constructor(@InjectPrisma() private readonly prisma: PrismaClient) {}
+  constructor(
+    @InjectPrisma() private readonly prisma: PrismaClient,
+    private readonly groupVoices: GroupVoicesService,
+  ) {}
 
   /**
    * Refuse un nouveau lien tempo si `userId` (ou `otherId`, quand on le
@@ -176,11 +180,11 @@ export class TemporaryFriendsService {
   async dissolveExpired(now = new Date()): Promise<DissolvedPair[]> {
     const due = await this.prisma.friendship.findMany({
       where: { expiresAt: { lte: now } },
-      select: { ...PAIR_SELECT, status: true },
+      select: { ...PAIR_SELECT, status: true, messageVoice: true },
     });
 
     const dissolved: DissolvedPair[] = [];
-    for (const { id, userA, userB, status } of due) {
+    for (const { id, userA, userB, status, messageVoice } of due) {
       const removed = await this.prisma.$transaction(async (tx) => {
         const { count } = await tx.friendship.deleteMany({
           where: { id, expiresAt: { lte: now } },
@@ -197,6 +201,7 @@ export class TemporaryFriendsService {
         return true;
       });
       if (removed) {
+        await this.groupVoices.removeFriendNote(messageVoice);
         dissolved.push({
           userA,
           userB,

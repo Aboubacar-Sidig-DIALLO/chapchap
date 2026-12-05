@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { AttachmentsService } from '../attachments/attachments.service';
 import {
+  FRIEND_NOTE_VOICE_MAX_MS,
   GROUP_VOICE_DESCRIPTION_MAX_MS,
   GROUP_VOICE_DESCRIPTION_MIN_MS,
 } from './social.constants';
@@ -16,7 +17,8 @@ import type { GroupVoiceDescription } from './social.types';
 
 /**
  * Formats acceptés — ceux qu'enregistrent les navigateurs (WebM, Ogg ; MP4
- * sur Safari) —, reconnus à leur signature, jamais au type annoncé par le client.
+ * sur Safari), et le WAV produit quand on reprend un vocal pour y ajouter
+ * la suite —, reconnus à leur signature, jamais au type annoncé par le client.
  */
 const FORMATS = [
   {
@@ -35,11 +37,18 @@ const FORMATS = [
     mimeType: 'audio/mp4',
     matches: (bytes: Buffer) => bytes.toString('ascii', 4, 8) === 'ftyp',
   },
+  {
+    extension: 'wav',
+    mimeType: 'audio/wav',
+    matches: (bytes: Buffer) =>
+      bytes.toString('ascii', 0, 4) === 'RIFF' &&
+      bytes.toString('ascii', 8, 12) === 'WAVE',
+  },
 ] as const;
 
 /** Nom d'un fichier stocké : un UUID aléatoire et son extension, rien d'autre. */
 const VOICE_NAME =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webm|ogg|m4a)$/;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(webm|ogg|m4a|wav)$/;
 
 const UNAVAILABLE = 'Ce vocal n’est plus disponible : enregistrez-le à nouveau';
 
@@ -124,10 +133,16 @@ export class GroupVoicesService implements OnModuleInit {
     process.env.GROUP_VOICE_DIR ??
     join(process.cwd(), 'storage', 'group-voices');
 
+  /** Mots vocaux des demandes d'ami : un autre dossier, pour ne pas les servir avec les groupes. */
+  private readonly noteDir =
+    process.env.FRIEND_NOTE_DIR ??
+    join(process.cwd(), 'storage', 'friend-notes');
+
   constructor(private readonly attachments: AttachmentsService) {}
 
   async onModuleInit() {
     await mkdir(this.dir, { recursive: true });
+    await mkdir(this.noteDir, { recursive: true });
   }
 
   /** Adresse publique d'une présentation vocale, relative à l'API. */
@@ -142,16 +157,39 @@ export class GroupVoicesService implements OnModuleInit {
    * enregistré (`discardUpload`). Une présentation comme les détails d'un
    * appel durent une minute au plus.
    */
+  /** Garde le vocal d'une présentation de groupe ou des détails d'un appel (une minute au plus). */
   async adopt(attachmentId: string): Promise<StoredVoice> {
+    return this.keep(
+      this.dir,
+      attachmentId,
+      GROUP_VOICE_DESCRIPTION_MAX_MS,
+    );
+  }
+
+  /** Garde le vocal d'une demande d'ami (trente secondes au plus), hors du dossier public des groupes. */
+  async adoptFriendNote(attachmentId: string): Promise<StoredVoice> {
+    return this.keep(this.noteDir, attachmentId, FRIEND_NOTE_VOICE_MAX_MS);
+  }
+
+  /**
+   * Vérifie un vocal déjà envoyé (durée, signature du fichier), puis le copie
+   * sous un nom aléatoire. Le vocal d'origine reste à effacer ensuite
+   * (`discardUpload`).
+   */
+  private async keep(
+    dir: string,
+    attachmentId: string,
+    maxMs: number,
+  ): Promise<StoredVoice> {
     const stored = this.attachments.findPublic(attachmentId);
     const voice = stored?.attachment.voice;
     if (!stored || !voice) throw new BadRequestException(UNAVAILABLE);
     if (
       voice.durationMs < GROUP_VOICE_DESCRIPTION_MIN_MS ||
-      voice.durationMs > GROUP_VOICE_DESCRIPTION_MAX_MS
+      voice.durationMs > maxMs
     ) {
       throw new BadRequestException(
-        `Ce vocal dure ${GROUP_VOICE_DESCRIPTION_MAX_MS / 1000} secondes au plus`,
+        `Ce vocal dure ${maxMs / 1000} secondes au plus`,
       );
     }
 
@@ -161,7 +199,7 @@ export class GroupVoicesService implements OnModuleInit {
       throw new BadRequestException('Format audio non pris en charge');
     }
     const file = `${randomUUID()}.${format.extension}`;
-    await copyFile(stored.path, join(this.dir, file));
+    await copyFile(stored.path, join(dir, file));
     return { file, durationMs: voice.durationMs, waveform: voice.waveform };
   }
 
@@ -171,19 +209,38 @@ export class GroupVoicesService implements OnModuleInit {
     if (stored) await this.attachments.discard([stored.attachment]);
   }
 
-  /** Le fichier `name`, si ce nom est bien celui d'un vocal stocké ; sinon `null`. */
+  /** Le fichier `name`, si ce nom est bien celui d'un vocal de groupe ; sinon `null`. */
   find(name: string): VoiceFile | null {
+    return this.locate(this.dir, name);
+  }
+
+  /** Le fichier `name`, si ce nom est bien celui d'un mot de demande d'ami ; sinon `null`. */
+  findFriendNote(name: string): VoiceFile | null {
+    return this.locate(this.noteDir, name);
+  }
+
+  /** Un nom aléatoire que le service a lui-même donné, dans `dir` ; sinon `null`. */
+  private locate(dir: string, name: string): VoiceFile | null {
     if (!VOICE_NAME.test(name)) return null;
     const extension = name.slice(name.lastIndexOf('.') + 1);
     const format = FORMATS.find((item) => item.extension === extension);
     return format
-      ? { path: join(this.dir, name), mimeType: format.mimeType }
+      ? { path: join(dir, name), mimeType: format.mimeType }
       : null;
   }
 
   /** Supprime le vocal d'un groupe disparu (sans effet si `null`). */
   async remove(name: string | null) {
-    const voice = name ? this.find(name) : null;
+    await this.erase(this.dir, name);
+  }
+
+  /** Supprime le vocal d'une demande d'ami terminée (sans effet si `null`). */
+  async removeFriendNote(name: string | null) {
+    await this.erase(this.noteDir, name);
+  }
+
+  private async erase(dir: string, name: string | null) {
+    const voice = name ? this.locate(dir, name) : null;
     if (!voice) return;
     await rm(voice.path, { force: true }).catch((error: unknown) =>
       this.logger.warn(`Vocal non supprimé : ${String(error)}`),

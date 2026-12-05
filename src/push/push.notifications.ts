@@ -206,6 +206,19 @@ export function callNotification(
   };
 }
 
+/** Le mot de la demande, s'il tient dans une notification ; sinon de quoi la reconnaître. */
+function friendRequestBody(notice: {
+  expiresAt: string | null;
+  message: string | null;
+  hasVoice: boolean;
+}): string {
+  if (notice.message) return notice.message;
+  if (notice.hasVoice) return 'Vous a envoyé un vocal';
+  return notice.expiresAt
+    ? 'Vous propose une amitié tempo'
+    : 'Vous a envoyé une demande d’ami';
+}
+
 export function socialNotification(
   notice: SocialNotice,
   createdAt: string,
@@ -223,9 +236,7 @@ export function socialNotification(
       return {
         ...base,
         title: notice.user.name,
-        body: notice.expiresAt
-          ? 'Vous propose une amitié tempo'
-          : 'Vous a envoyé une demande d’ami',
+        body: friendRequestBody(notice),
       };
     case 'friend-accepted':
       return {

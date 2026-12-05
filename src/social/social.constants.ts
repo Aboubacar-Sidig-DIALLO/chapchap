@@ -46,3 +46,11 @@ export const CALL_DESCRIPTION_MAX_LENGTH = 280;
 export const GROUP_DESCRIPTION_MAX_LENGTH = 300;
 export const GROUP_VOICE_DESCRIPTION_MIN_MS = 1000;
 export const GROUP_VOICE_DESCRIPTION_MAX_MS = 60 * 1000;
+
+/**
+ * Mot joint à une demande d'ami : une ligne, ou un court vocal — à garder
+ * synchronisés avec le front. Plus court qu'une présentation de groupe :
+ * c'est un bonjour, pas une description.
+ */
+export const FRIEND_NOTE_MAX_LENGTH = 200;
+export const FRIEND_NOTE_VOICE_MAX_MS = 30 * 1000;

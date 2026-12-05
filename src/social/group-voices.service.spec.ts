@@ -7,6 +7,14 @@ import { GroupVoicesService, voiceDescriptionOf } from './group-voices.service';
 
 const WEBM = Buffer.concat([Buffer.from('1a45dfa3', 'hex'), Buffer.alloc(32)]);
 
+/** En-tête WAV minimal (RIFF…WAVE), comme après « Reprendre » côté client. */
+const WAV = Buffer.concat([
+  Buffer.from('RIFF'),
+  Buffer.alloc(4),
+  Buffer.from('WAVE'),
+  Buffer.alloc(32),
+]);
+
 describe('GroupVoicesService (présentations vocales des groupes)', () => {
   let root: string;
   let service: GroupVoicesService;
@@ -23,6 +31,7 @@ describe('GroupVoicesService (présentations vocales des groupes)', () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'group-voices-'));
     process.env.GROUP_VOICE_DIR = join(root, 'voices');
+    process.env.FRIEND_NOTE_DIR = join(root, 'notes');
     uploads = new Map();
     const attachments = {
       findPublic: (id: string) => {
@@ -48,6 +57,7 @@ describe('GroupVoicesService (présentations vocales des groupes)', () => {
 
   afterEach(async () => {
     delete process.env.GROUP_VOICE_DIR;
+    delete process.env.FRIEND_NOTE_DIR;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -59,6 +69,14 @@ describe('GroupVoicesService (présentations vocales des groupes)', () => {
     expect(voice.file).toMatch(/\.webm$/);
     expect(service.find(voice.file)?.mimeType).toBe('audio/webm');
     expect(await readdir(join(root, 'voices'))).toEqual([voice.file]);
+  });
+
+  it('accepte le WAV produit quand on reprend un vocal', async () => {
+    await upload('suite', WAV, 8_000);
+
+    const voice = await service.adoptFriendNote('suite');
+    expect(voice.file).toMatch(/\.wav$/);
+    expect(service.findFriendNote(voice.file)?.mimeType).toBe('audio/wav');
   });
 
   it('refuse ce qui n’est pas un vocal, ou un format inconnu', async () => {

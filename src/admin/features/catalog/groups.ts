@@ -1710,7 +1710,7 @@ export const groupsFeatures: FeatureDoc[] = [
       ],
       edgeCases: [
         'Vocal expiré entre l’envoi et l’enregistrement : « Ce vocal n’est plus disponible : enregistrez-le à nouveau ».',
-        'Format non reconnu : « Format audio non pris en charge ».',
+        'Format non reconnu (ni WebM, ni Ogg, ni MP4, ni WAV) : « Format audio non pris en charge ».',
         'Échec de l’enregistrement en base : la copie du vocal est effacée, rien ne reste sur le disque.',
       ],
     },

@@ -201,6 +201,14 @@ model Friendship {
   userBKeepsAt   DateTime?
   /// Les deux ont été prévenus que la fin approche (« Garder ? »), à cette date ; `null` : pas encore.
   endingNoticeAt DateTime?
+  /// Mot joint à la demande, en une ligne. L'un ou l'autre avec le vocal. Part avec la demande
+  /// (acceptée, refusée, annulée ou échue) : il ne reste pas sur l'amitié.
+  message              String?
+  /// Vocal joint à la demande : nom du fichier dans le stockage des mots vocaux
+  /// (voir `GroupVoicesService.adoptFriendNote`), avec sa durée et son onde (0 à 100).
+  messageVoice         String?
+  messageVoiceMs       Int?
+  messageVoiceWaveform Int[]              @default([])
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   userA          User             @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)

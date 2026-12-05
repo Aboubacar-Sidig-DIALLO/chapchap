@@ -3,6 +3,7 @@ import { AttachmentsModule } from '../attachments/attachments.module';
 import { PushModule } from '../push/push.module';
 import { AccountEventsListener } from './account-events.listener';
 import { ConversationAccessService } from './conversation-access.service';
+import { FriendNotesController } from './friend-notes.controller';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
 import { FriendshipExpiryService } from './friendship-expiry.service';
@@ -37,6 +38,7 @@ import { TemporaryFriendsService } from './temporary-friends.service';
   imports: [PushModule, AttachmentsModule],
   controllers: [
     FriendsController,
+    FriendNotesController,
     GroupsController,
     GroupInvitationsController,
     GroupJoinRequestsController,

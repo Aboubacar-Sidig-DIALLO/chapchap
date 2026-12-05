@@ -159,7 +159,7 @@ export const socialFeatures: FeatureDoc[] = [
         'Côté front, `useSocial` charge amis, groupes, invitations et non-lus en parallèle, puis recharge tout à chaque `social:changed` ; `formatPresence` met en mots la présence et `byPresenceThenName` trie la liste.',
       ],
       flow: [
-        '`POST /friends/:userId` : `FriendsService.addFriend` crée un lien `PENDING` ou, si l’autre avait déjà demandé, le passe à `ACCEPTED`.',
+        '`POST /friends/:userId` : `FriendsService.addFriend` crée un lien `PENDING` (pour de bon ou tempo, avec un mot écrit ou vocal facultatif) ou, si l’autre avait déjà demandé, le passe à `ACCEPTED` et efface ce mot.',
         'Si quelque chose a changé, le contrôleur émet `social:changed` à l’autre avec une annonce (`friend-request` ou `friend-accepted`, doublée d’une notification push), puis à soi-même sans annonce pour mettre à jour ses autres onglets.',
         '`DELETE /friends/:userId` : une transaction supprime le lien et les `UserBlock` entre les deux ; `SocialEvents.revokeAccess` fait fermer la conversation par le chat (`conversation:closed`) et effacer ses messages.',
         'À chaque connexion à `/social`, `PresenceService.connected` incrémente le compteur ; à la dernière déconnexion, un minuteur de 5 s écrit `lastSeenAt` puis publie le départ, que `SocialGateway` relaie aux amis (`presence:changed`) et `ChatGateway` aux conversations privées ouvertes (`friend:presence`).',
