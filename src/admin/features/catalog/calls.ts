@@ -1306,7 +1306,7 @@ export const callsFeatures: FeatureDoc[] = [
         'Arriver dans un direct déjà animé, micro ouvert, coupe la parole aux autres. Dès que **3 personnes** sont déjà dans le direct, celui qui arrive y entre donc **micro coupé**, avec la notice « 3 personnes déjà là : vous entrez micro coupé ». Il reste libre de l’ouvrir quand il veut parler.',
       ],
       rules: [
-        'La règle s’applique en direct de groupe, à partir de 3 personnes déjà présentes (`MUTED_ARRIVAL_FROM`) ; jamais entre amis.',
+        'La règle s’applique en direct de groupe, à partir de 3 personnes déjà présentes (`MUTED_ARRIVAL_FROM`) ; jamais entre amis. On compte des personnes, pas des appareils, et jamais soi-même.',
         'Le micro est coupé avant toute liaison avec les autres : pas un mot ne part par mégarde.',
         'L’arrivant peut rouvrir son micro aussitôt, sauf s’il est bloqué ou que ce n’est pas son tour de parole.',
         'Revenir avec la même connexion (déjà dans le direct) ne recoupe pas le micro.',
@@ -1329,7 +1329,7 @@ export const callsFeatures: FeatureDoc[] = [
     },
     technical: {
       overview: [
-        '`CallRoom.join` calcule `mutedOnArrival` (micro demandé, droit de parler, nouvelle connexion, au moins `MUTED_ARRIVAL_FROM` autres présents) et enregistre le participant micro coupé ; l’accusé de `call:join` le renvoie au client, qui coupe sa piste locale avant d’ouvrir les liaisons.',
+        '`CallRoom.join` calcule `mutedOnArrival` (micro demandé, droit de parler, nouvelle connexion, au moins `MUTED_ARRIVAL_FROM` autres personnes distinctes, `peopleAmong`) et enregistre le participant micro coupé ; l’accusé de `call:join` le renvoie au client, qui coupe sa piste locale avant d’ouvrir les liaisons.',
       ],
       endpoints: [],
       socketEvents: [
@@ -1371,9 +1371,9 @@ export const callsFeatures: FeatureDoc[] = [
         },
         {
           choice:
-            'Seuil dupliqué côté front pour l’annonce du bandeau — actuellement incohérent.',
+            'Seuil dupliqué côté front pour l’annonce du bandeau, compté de la même façon.',
           reason:
-            'Le front annonce « Vous entrerez micro coupé » à partir de 4 présents (`MUTED_ARRIVAL_FROM = 4`), alors que le serveur coupe dès 3 : avec exactement 3 présents, l’arrivant entre coupé sans avoir été prévenu par le bandeau (la notice après l’entrée le dit tout de même).',
+            'Les deux comptent des personnes distinctes, hors soi-même (`peopleAmong` côté serveur, `otherPeopleInCall` côté client) : une personne présente sur deux appareils compte une fois, et le bandeau annonce exactement ce que le serveur appliquera.',
         },
       ],
       files: [

@@ -335,7 +335,7 @@ export const groupsFeatures: FeatureDoc[] = [
         'L’invité est entré entre-temps par un lien : accepter ne change rien (`joined: false`), sans erreur.',
         'Le groupe est complet au moment d’accepter : refus « Ce groupe est complet (50 membres au plus) ».',
         'Le groupe a été supprimé : l’invitation disparaît avec lui (suppression en cascade).',
-        'Un lien d’invitation dont l’auteur n’a plus le droit d’inviter, ou dont le groupe est verrouillé, est présenté comme n’étant plus valable.',
+        'Un lien d’invitation dont l’auteur n’a plus le droit d’inviter est présenté comme n’étant plus valable. Un groupe verrouillé n’accepte pas de nouveau lien (l’auteur le sait tout de suite) ; un lien créé avant le verrou dit « Ce groupe est verrouillé », pas « expiré ».',
       ],
     },
     technical: {
@@ -502,7 +502,7 @@ export const groupsFeatures: FeatureDoc[] = [
     title: 'Modération d’un groupe',
     category: 'groups',
     summary:
-      'Le propriétaire nomme des administrateurs, restreint l’écriture, les vocaux ou les appels d’un membre ou de tout le groupe, et les modérateurs suppriment n’importe quel message.',
+      'Le propriétaire nomme des administrateurs, restreint l’écriture, les vocaux ou les appels d’un membre ou de tout le groupe, et les modérateurs suppriment les messages de plus bas qu’eux.',
     status: 'stable',
     since: '2026-11-27',
     audience: ['group-owner', 'group-admin'],
@@ -520,7 +520,7 @@ export const groupsFeatures: FeatureDoc[] = [
     functional: {
       overview: [
         'Le propriétaire règle ce que peuvent faire les **simples membres**, pour tout le groupe ou pour une personne : **écrire** (texte, images, fichiers), **envoyer des vocaux**, **lancer un appel**. Il nomme ou destitue des **administrateurs**, qui ne sont jamais restreints.',
-        'Le propriétaire et les administrateurs peuvent **supprimer pour tous** n’importe quel message du groupe ; une mention « supprimé par » le remplace. Les restrictions s’appliquent aussitôt dans les conversations ouvertes, avec la raison affichée en clair à la place du champ de saisie.',
+        'Le propriétaire et les administrateurs peuvent **supprimer pour tous** un message du groupe : les leurs, et ceux de plus bas qu’eux (un administrateur ne supprime ni les messages du propriétaire ni ceux d’un autre administrateur) ; une mention « supprimé par » le remplace. Les restrictions s’appliquent aussitôt dans les conversations ouvertes, avec la raison affichée en clair à la place du champ de saisie.',
       ],
       rules: [
         'Seul le propriétaire nomme ou destitue un administrateur et règle les autorisations, du groupe comme d’un membre.',
@@ -617,7 +617,7 @@ export const groupsFeatures: FeatureDoc[] = [
         '`GroupsService` vérifie le rôle `owner` et met à jour les colonnes ; nommer administrateur remet `canWrite`, `canSendVoice` et `canCall` à vrai.',
         'Le contrôleur prévient les membres (`social:changed`) et publie `groupUpdated` ; `ChatGateway.refreshGroupConversation` émet `conversation:updated` avec les nouveaux droits.',
         'À l’envoi d’un message, `ChatGateway` relit les droits et refuse avec la phrase de `restrictionError`.',
-        'Pour `message:delete`, il vérifie `moderate`, vide le message dans `ConversationStore.deleteMessage`, efface ses fichiers, émet `message:deleted` et décompte les non-lus des destinataires.',
+        'Pour `message:delete`, il vérifie `moderate`, puis la hiérarchie sur des rôles relus en base (`canModerateMessage`), vide le message dans `ConversationStore.deleteMessage`, efface ses fichiers, émet `message:deleted` et décompte les non-lus des destinataires.',
       ],
       decisions: [
         {
@@ -1218,7 +1218,7 @@ export const groupsFeatures: FeatureDoc[] = [
         'Membres et personnes déjà invitées ne sont pas proposés (écran d’ajout).',
         'Les personnes cochées le restent d’une recherche à l’autre, affichées en tête.',
         'La sélection est bloquée quand membres, invitations et cochés atteignent 50.',
-        'Le serveur vérifie seulement que les comptes existent, sans exiger d’amitié (`validInviteeIds`).',
+        'Le serveur vérifie que les comptes existent, sans exiger d’amitié (`validInviteeIds`), et refuse quiconque est lié par un blocage à l’auteur ou à un membre (`assertNoBlockBetween`).',
       ],
       scenarios: [
         {
@@ -1307,7 +1307,7 @@ export const groupsFeatures: FeatureDoc[] = [
       flow: [
         'La saisie stabilisée déclenche `GET /users/search` ; à l’ajout, les résultats sont filtrés des membres et des invités.',
         'L’utilisateur coche des personnes puis envoie `POST /groups` ou `POST /groups/:groupId/invitations`.',
-        '`validInviteeIds` vérifie que les comptes existent ; la suite est celle d’une invitation ordinaire.',
+        '`validInviteeIds` vérifie que les comptes existent, `assertNoBlockBetween` qu’aucun blocage ne les lie à un membre ; la suite est celle d’une invitation ordinaire.',
       ],
       decisions: [
         {

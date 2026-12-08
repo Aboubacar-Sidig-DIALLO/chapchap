@@ -10,7 +10,7 @@ export const AUTH_RATE_LIMIT_PER_MINUTE = 5;
 
 /**
  * Mots de passe de tous les comptes — à garder synchronisés avec le front
- * (`chap-client/src/features/auth/lib/password.ts`).
+ * (`chat-nextjs/src/features/auth/lib/password.ts`).
  */
 export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 128;

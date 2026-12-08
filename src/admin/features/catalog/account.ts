@@ -1443,7 +1443,7 @@ export const accountFeatures: FeatureDoc[] = [
       security: [
         'Ni adresse email ni IP en clair dans `email_send` : des empreintes HMAC-SHA256 liées au secret du serveur ; les lignes de plus de 24 h sont effacées à chaque réservation.',
         'Réservation sous verrou consultatif PostgreSQL : deux demandes simultanées ne peuvent pas passer toutes deux sous un plafond.',
-        'L’adresse IP vient de l’en-tête `x-client-ip`, réécrit par le serveur à partir de `req.ip`, jamais fourni par le client.',
+        'L’adresse IP vient de l’en-tête `x-client-ip`, réécrit par le serveur à partir de `req.ip`, jamais fourni par le client. Derrière un hébergeur, `TRUST_PROXY` (nombre de proxys de confiance) permet à Express de lire la vraie IP dans `X-Forwarded-For`.',
         'Un échec d’envoi est journalisé sans le contenu (qui peut porter un code) et jamais propagé : sa durée ne trahit pas l’existence d’un compte.',
       ],
     },

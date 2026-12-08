@@ -25,6 +25,7 @@ import {
 } from '../social/conversation-access.service';
 import {
   actionsOfMessage,
+  canModerateMessage,
   DIRECT_RIGHTS,
   isCutOff,
   restrictionError,
@@ -100,6 +101,7 @@ function conversationInfo(
     isKept: conversation.keptByIds?.includes(userId) ?? false,
     scheduledCall,
     members: conversation.members,
+    rolesByUser: conversation.groupId ? conversation.rolesByUser : {},
   };
 }
 
@@ -218,15 +220,25 @@ export class ChatGateway
   handleConnection(client: ChatSocket) {
     const { user, conversation } = client.data;
     void client.join([conversation.key, userRoom(user.id)]);
-    this.chatService.addConnection(client.id, user, conversation.key);
-    // Être dans une conversation, c'est aussi être en ligne pour ses amis.
-    this.presence.connected(user.id);
+    // Une session « en tant que » regarde sans être vue : ni présente dans la
+    // conversation, ni en ligne pour les amis.
+    if (!client.data.readOnly) {
+      this.chatService.addConnection(client.id, user, conversation.key);
+      // Être dans une conversation, c'est aussi être en ligne pour ses amis.
+      this.presence.connected(user.id);
+      this.broadcastOnlineUsers(conversation.key);
+    } else {
+      // Elle voit qui est là, sans être annoncée à personne.
+      client.emit(
+        'users:online',
+        this.chatService.getOnlineUsers(conversation.key),
+      );
+    }
 
     const store = this.chatService.conversation(conversation.key);
     client.emit('conversation:ready', conversationInfo(conversation, user.id));
     client.emit('chat:history', store.historyFor(user.id));
     client.emit('receipts:update', store.getReceipts());
-    this.broadcastOnlineUsers(conversation.key);
     if (conversation.friendId) {
       void this.sendFriendPresence(client, conversation.friendId);
     }
@@ -234,7 +246,7 @@ export class ChatGateway
 
   handleDisconnect(client: ChatSocket) {
     const { user, conversation } = client.data;
-    if (!user || !conversation) return;
+    if (!user || !conversation || client.data.readOnly) return;
 
     this.chatService.removeConnection(client.id);
     this.presence.disconnected(user.id);
@@ -263,7 +275,7 @@ export class ChatGateway
         : { ok: false, error: 'Message invalide' };
     }
     const draft = parseMessageDraft(payload, (ids) =>
-      this.attachmentsService.resolve(ids),
+      this.attachmentsService.resolve(ids, client.data.user.id),
     );
     if (!draft.ok) return draft;
     const { content, attachments, viewOnce, important, together, roundTable } =
@@ -503,7 +515,9 @@ export class ChatGateway
     const accessError = await this.authorError(client, ['voice']);
     if (accessError) return { ok: false, error: accessError };
 
-    const [voice] = this.attachmentsService.resolve([attachmentId]) ?? [];
+    const [voice] =
+      this.attachmentsService.resolve([attachmentId], client.data.user.id) ??
+      [];
     if (!voice) {
       return { ok: false, error: 'Pièce jointe introuvable ou expirée' };
     }
@@ -539,7 +553,7 @@ export class ChatGateway
       return { ok: false, error: 'Réponse invalide' };
     }
     const parsed = parseRoundTableReply(answer, (ids) =>
-      this.attachmentsService.resolve(ids),
+      this.attachmentsService.resolve(ids, client.data.user.id),
     );
     if (!parsed.ok) return parsed;
     const { reply } = parsed;
@@ -580,8 +594,9 @@ export class ChatGateway
 
   /**
    * Supprime un message pour tout le monde : réservé au propriétaire et aux
-   * administrateurs d'un groupe (droits relus en base). Ses fichiers sont
-   * effacés aussitôt.
+   * administrateurs d'un groupe (droits relus en base), chacun sur ses propres
+   * messages et ceux de plus bas que lui (`canModerateMessage`). Ses fichiers
+   * sont effacés aussitôt.
    */
   @SubscribeMessage('message:delete')
   async handleDelete(
@@ -601,6 +616,18 @@ export class ChatGateway
         error:
           'Seuls le propriétaire et les administrateurs du groupe peuvent supprimer un message',
       };
+    }
+    const target = this.store(client).find(messageId);
+    if (!target || target.deletedBy) {
+      return { ok: false, error: 'Ce message a déjà disparu' };
+    }
+    if (target.author.id !== user.id) {
+      const rankError = await this.outranksError(
+        conversation,
+        user.id,
+        target.author.id,
+      );
+      if (rankError) return { ok: false, error: rankError };
     }
 
     const deleted = this.store(client).deleteMessage(messageId, user);
@@ -769,23 +796,35 @@ export class ChatGateway
    * Le participant réagit à un message (`emoji`), ou retire sa réaction
    * (`null`). `atMs` : sur un moment précis de son vocal (« 🔥 à 0:42 ») ;
    * chaque moment a sa propre réaction, indépendante de celle au message.
+   *
+   * Le client l'affiche sans attendre : un refus le lui dit (accusé), pour
+   * qu'il la retire au lieu de montrer une réaction que personne d'autre ne voit.
    */
   @SubscribeMessage('message:react')
   handleReact(
     @ConnectedSocket() client: ChatSocket,
     @MessageBody() payload: unknown,
-  ) {
+  ): MessageActionAck {
     const { messageId, emoji, atMs } = (payload ?? {}) as Record<
       string,
       unknown
     >;
-    if (typeof messageId !== 'string') return;
-    if (emoji !== null && !isReactionEmoji(emoji)) return;
     // Le moment lui-même est vérifié par la conversation, qui connaît le vocal.
-    if (atMs !== undefined && atMs !== null && typeof atMs !== 'number') return;
+    if (
+      typeof messageId !== 'string' ||
+      (emoji !== null && !isReactionEmoji(emoji)) ||
+      (atMs !== undefined && atMs !== null && typeof atMs !== 'number')
+    ) {
+      return { ok: false, error: 'Réaction invalide' };
+    }
     // Amis bloqués, groupe verrouillé : même une réaction ne passe pas.
-    if (isCutOff(rightsIn(client.data.conversation, client.data.user.id))) {
-      return;
+    const rights =
+      rightsIn(client.data.conversation, client.data.user.id) ?? DIRECT_RIGHTS;
+    if (isCutOff(rights)) {
+      return {
+        ok: false,
+        error: restrictionError(rights, ['write']) ?? NO_ACCESS,
+      };
     }
 
     const reactions = this.store(client).setReaction(
@@ -794,11 +833,13 @@ export class ChatGateway
       emoji,
       atMs ?? undefined,
     );
-    if (reactions) {
-      this.server
-        .to(client.data.conversation.key)
-        .emit('message:reactions', { messageId, reactions });
+    if (!reactions) {
+      return { ok: false, error: 'Impossible de réagir à ce message' };
     }
+    this.server
+      .to(client.data.conversation.key)
+      .emit('message:reactions', { messageId, reactions });
+    return { ok: true };
   }
 
   /** Le navigateur a reçu tous les messages jusqu'à `seq` inclus. */
@@ -812,7 +853,8 @@ export class ChatGateway
 
   /**
    * L'utilisateur a vu à l'écran tous les messages jusqu'à `seq` inclus : le
-   * compte à rebours de ceux qui l'attendaient démarre, pour lui.
+   * compte à rebours de ceux qui l'attendaient démarre, pour lui. Ils quittent
+   * aussi ses non-lus sur ses autres écrans (téléphone, autre onglet).
    */
   @SubscribeMessage('messages:read')
   handleRead(
@@ -823,10 +865,20 @@ export class ChatGateway
     this.updateReceipt(client, { readSeq: seq });
 
     const { user, conversation } = client.data;
-    this.applyCountdowns(
-      conversation.key,
-      this.store(client).markSeen(user.id, seq),
-    );
+    const changes = this.store(client).markSeen(user.id, seq);
+    this.applyCountdowns(conversation.key, changes);
+
+    // Ses messages ne l'attendent jamais : ceux-ci viennent tous des autres.
+    // Entre amis, la conversation vue par lui porte le nom de l'ami.
+    const target =
+      changes.length > 0 &&
+      targetForOthers(conversation, changes[0].message.author.id);
+    if (target) {
+      this.socialGateway.notifyMessagesRead(user.id, {
+        conversation: target,
+        messageIds: changes.map(({ message }) => message.id),
+      });
+    }
   }
 
   /**
@@ -882,6 +934,30 @@ export class ChatGateway
         .to(client.data.conversation.key)
         .emit('receipts:update', [receipt]);
     }
+  }
+
+  /**
+   * Pourquoi `moderatorId` ne peut pas supprimer le message de `authorId`
+   * (`null` s'il le peut) : rôles relus en base, l'un ou l'autre ayant pu
+   * être nommé ou destitué depuis l'ouverture de la conversation.
+   */
+  private async outranksError(
+    conversation: Conversation,
+    moderatorId: string,
+    authorId: string,
+  ): Promise<string | null> {
+    const fresh =
+      conversation.groupId &&
+      (await this.conversationAccess.group(conversation.groupId));
+    if (!fresh) return NO_ACCESS;
+    // Parti du groupe depuis : ses messages restent ceux d'un simple membre.
+    const authorRole = fresh.rolesByUser[authorId] ?? 'member';
+    if (canModerateMessage(fresh.rolesByUser[moderatorId], authorRole)) {
+      return null;
+    }
+    return authorRole === 'owner'
+      ? 'Le message du propriétaire ne peut pas être supprimé'
+      : 'Seul le propriétaire peut supprimer le message d’un administrateur';
   }
 
   /**

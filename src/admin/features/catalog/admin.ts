@@ -318,7 +318,7 @@ export const adminFeatures: FeatureDoc[] = [
     functional: {
       overview: [
         'Depuis le menu d’un compte dans `/admin`, « Se connecter en tant que… » ouvre une session au nom de cette personne. Après confirmation, l’application se recharge sur l’accueil, telle que la personne la voit, conversations comprises.',
-        'Un bandeau ambre reste collé en haut de chaque page : « Vous êtes connecté en tant que **Nom** », avec le bouton « Revenir à mon compte », qui ramène l’administrateur sur `/admin` avec sa propre session.',
+        'Un bandeau ambre reste collé en haut de chaque page : « Vous consultez le compte de **Nom** · lecture seule », avec le bouton « Revenir à mon compte », qui ramène l’administrateur sur `/admin` avec sa propre session.',
       ],
       rules: [
         'La session « en tant que » dure 30 minutes au plus.',
@@ -327,6 +327,8 @@ export const adminFeatures: FeatureDoc[] = [
         'Une session « en tant que » ne peut pas donner un accès durable au compte : pas d’appareil de confiance, pas de clé d’accès, pas de connexion d’un autre appareil par QR code.',
         'Elle ne peut pas non plus toucher au mot de passe du compte, ni déconnecter ses appareils ou gérer ses appareils de confiance.',
         'Elle n’apparaît pas dans « Mes appareils connectés » de la personne ; dans l’administration, la liste des sessions la marque « par un administrateur ».',
+        'Elle est en lecture seule : l’administrateur voit ce que voit la personne sans rien changer pour elle. Ouvrir une conversation n’envoie aucun accusé de lecture et ne lance aucun compte à rebours ; aucune vue unique n’est consommée, aucun vocal marqué écouté ; rien ne s’envoie (message, réaction, appel, talkie, invitation…).',
+        'Elle ne met pas la personne « en ligne » : ni ses amis, ni les membres de ses conversations ne la voient présente.',
       ],
       scenarios: [
         {
@@ -390,6 +392,7 @@ export const adminFeatures: FeatureDoc[] = [
         'Les plugins `passwords`, `devices` et `known-devices` refusent à ces sessions la gestion du mot de passe, des appareils connectés et des appareils de confiance.',
         'La session « en tant que » n’exige pas de code par email (`sign-in-code` l’ignore) et n’est jamais listée dans les appareils connectés de la personne.',
         'Une suspension ou une fermeture de sessions du compte ferme aussi une session « en tant que » en cours.',
+        'Lecture seule garantie par le serveur, à trois endroits centraux (aucun gestionnaire ne peut l’oublier) : le plugin Better Auth `impersonationReadOnly` refuse toute écriture sur `/api/auth/*` (adresse, profil, suppression du compte, sessions…) sauf « Revenir à mon compte » et la déconnexion ; l’intercepteur global `ImpersonationReadOnlyInterceptor` refuse toute autre requête HTTP d’écriture (POST, PUT, PATCH, DELETE) ; `authenticateSocket` pose sur chaque connexion temps réel un filtre qui ignore tous ses événements (sauf `time:sync`), l’accusé portant l’erreur.',
       ],
     },
     implementation: {

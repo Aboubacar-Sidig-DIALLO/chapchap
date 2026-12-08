@@ -8,7 +8,10 @@ import type { PrismaClient } from '../generated/prisma/client';
 import { GroupPhotosService } from './group-photos.service';
 import { canInvite, roleOf } from './group-rights';
 import {
+  assertNoBlockBetween,
   assertUnlocked,
+  CANNOT_ADD,
+  CANNOT_JOIN,
   clearPendingEntry,
   type Db,
   memberIdsOf,
@@ -132,6 +135,8 @@ export class GroupJoinRequestsService {
       if (memberIds.length >= GROUP_MAX_MEMBERS) {
         throw new BadRequestException(GROUP_FULL);
       }
+      // Ni demande ni entrée auprès de quelqu'un qui l'a bloqué, ou qu'il a bloqué.
+      await assertNoBlockBetween(tx, [userId], memberIds, CANNOT_JOIN);
 
       const isInvited = group.invitations.some((invitation) =>
         canInvite(group.ownerId, group.members, invitation.inviterId),
@@ -195,6 +200,8 @@ export class GroupJoinRequestsService {
       if (memberIds.length >= GROUP_MAX_MEMBERS) {
         throw new BadRequestException(GROUP_FULL);
       }
+      // Un blocage survenu depuis la demande : elle attend, sans effet.
+      await assertNoBlockBetween(tx, [userId], memberIds, CANNOT_ADD);
       await join(tx, groupId, userId);
       return {
         group: { id: groupId, name },

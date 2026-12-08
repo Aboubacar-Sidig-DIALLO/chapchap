@@ -1,4 +1,6 @@
 import {
+  EXTEND_VOICE_GRACE_MS,
+  EXTEND_VOICE_WINDOW_MS,
   MESSAGE_TTL_MS,
   type ReactionEmoji,
   UNSEEN_MESSAGE_TTL_MS,
@@ -518,6 +520,8 @@ export class ConversationStore {
   /**
    * Note jusqu'où un participant a écouté un vocal (`percent`, entier de 0 à 100).
    * La progression ne recule jamais : retourne `true` seulement si elle avance.
+   * La toute première est toujours notée, même à 0 % : l'écoute a commencé, et
+   * le vocal ne peut plus être complété par son auteur.
    */
   updateListenProgress(
     messageId: string,
@@ -530,7 +534,7 @@ export class ConversationStore {
     const entry = message.listenProgress.find(
       (item) => item.user.id === user.id,
     );
-    if (percent <= (entry?.percent ?? 0)) return false;
+    if (entry && percent <= entry.percent) return false;
 
     if (entry) entry.percent = percent;
     else message.listenProgress.push({ user, percent });
@@ -678,11 +682,19 @@ export class ConversationStore {
    * garde son id, sa place et son heure ; le destinataire n'en reçoit qu'un.
    * Permis tant que personne ne l'a écouté, même en partie (un vocal affiché
    * mais pas encore écouté peut encore grandir). Renvoie l'ancien fichier, à effacer.
+   *
+   * Et seulement juste après son envoi : on commence la suite dans les
+   * `EXTEND_VOICE_WINDOW_MS` qui suivent la dernière version, puis on a le
+   * temps de l'enregistrer (la durée ajoutée) et de l'envoyer
+   * (`EXTEND_VOICE_GRACE_MS`). Vérifié ici, sur les heures du serveur : un
+   * client modifié ne peut pas réécrire, des heures plus tard, un vocal resté
+   * à sa place d'origine.
    */
   extendVoice(
     messageId: string,
     author: ChatUser,
     voice: Attachment,
+    now = Date.now(),
   ): AuthorChange<{ message: ChatMessage; previous: Attachment }> {
     const message = this.messages.find((item) => item.id === messageId);
     if (!message || message.deletedBy || message.call) {
@@ -708,9 +720,16 @@ export class ConversationStore {
     if (voice.voice.durationMs < previous.voice.durationMs) {
       return { ok: false, error: 'Ce vocal ne complète pas le précédent' };
     }
+    const lastVersionAt = Date.parse(message.editedAt ?? message.createdAt);
+    const addedMs = voice.voice.durationMs - previous.voice.durationMs;
+    const deadline =
+      lastVersionAt + EXTEND_VOICE_WINDOW_MS + addedMs + EXTEND_VOICE_GRACE_MS;
+    if (now > deadline) {
+      return { ok: false, error: 'Trop tard pour compléter ce vocal' };
+    }
 
     message.attachments = [voice];
-    message.editedAt = new Date().toISOString();
+    message.editedAt = new Date(now).toISOString();
     return { ok: true, message, previous };
   }
 

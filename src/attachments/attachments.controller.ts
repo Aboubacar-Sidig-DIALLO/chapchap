@@ -66,11 +66,12 @@ export class AttachmentsController {
     }),
   )
   upload(
+    @Session() session: UserSession,
     @UploadedFile() file: Express.Multer.File | undefined,
     @Body() fields: UploadFields,
   ): Attachment {
     if (!file) throw new BadRequestException('Aucun fichier reçu');
-    return this.attachmentsService.register(file, fields);
+    return this.attachmentsService.register(file, session.user.id, fields);
   }
 
   /**

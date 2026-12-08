@@ -33,6 +33,7 @@ import { passwords, SET_PASSWORD_PATH } from './passwords.plugin';
 import { devices } from './devices/devices.plugin';
 import { knownDevices } from './known-devices/known-devices.plugin';
 import { sessionHooks } from './devices/session-hooks';
+import { impersonationReadOnly } from './impersonation-read-only.plugin';
 import { qrLogin } from './qr-login/qr-login.plugin';
 import { userDeleteHooks } from './user-delete-hooks';
 
@@ -235,6 +236,9 @@ export const auth = betterAuth({
   },
 
   plugins: [
+    // Session « en tant que » : rien ne s'écrit au nom de la personne
+    // (`impersonation-read-only.plugin.ts`).
+    impersonationReadOnly(),
     // Code envoyé par email avant toute session sur un appareil inconnu,
     // et pour vérifier l'adresse (`./sign-in-code/`). Avant `knownDevices` :
     // une connexion interrompue ne rend aucun appareil de confiance.

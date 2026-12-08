@@ -76,8 +76,11 @@ export class BroadcastService {
     author: ChatUser,
     { id, attachmentId, friendIds }: VoiceBroadcastInput,
   ): Promise<BroadcastResult> {
-    // Absent : déjà parti (renvoi), ou expiré ; chaque ami le dira.
-    const voice = this.attachmentsService.findPublic(attachmentId)?.attachment;
+    // Absent : déjà parti (renvoi), expiré, ou envoyé par quelqu'un d'autre ; chaque ami le dira.
+    const voice = this.attachmentsService.claim(
+      attachmentId,
+      author.id,
+    )?.attachment;
     if (voice && !voice.voice) {
       throw new BadRequestException(
         'Seul un vocal peut être envoyé à plusieurs',

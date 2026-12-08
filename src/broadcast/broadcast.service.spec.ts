@@ -29,8 +29,11 @@ function setup({ friends = ['bob', 'carol'] } = {}) {
   let available = true;
 
   const attachments = {
-    findPublic: (id: string) =>
-      available && id === voice.id ? { attachment: voice } : undefined,
+    // Le vocal a été envoyé par Alice : elle seule peut s'en servir.
+    claim: (id: string, userId: string) =>
+      available && id === voice.id && userId === alice.id
+        ? { attachment: voice }
+        : undefined,
     duplicate: (source: Attachment) => {
       copies++;
       return Promise.resolve({
@@ -112,6 +115,17 @@ describe('BroadcastService (un vocal, plusieurs amis)', () => {
       failed: [{ userId: 'dan', error: "Vous n'êtes plus amis" }],
     });
     expect(historyWith('bob')).toHaveLength(1);
+    expect(attachments.discard).not.toHaveBeenCalled();
+  });
+
+  it('refuse le vocal de quelqu’un d’autre, sans l’effacer', async () => {
+    const { service, attachments, historyWith } = setup();
+    const bob = { id: 'bob', name: 'Bob' };
+
+    const result = await service.sendVoice(bob, input(['carol']));
+
+    expect(result.sentTo).toEqual([]);
+    expect(historyWith('carol')).toHaveLength(0);
     expect(attachments.discard).not.toHaveBeenCalled();
   });
 

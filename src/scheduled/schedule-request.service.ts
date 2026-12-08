@@ -53,7 +53,7 @@ export class ScheduleRequestService {
     if (timeError) return { ok: false, error: timeError };
 
     const draft = parseMessageDraft(input, (ids) =>
-      this.attachmentsService.resolve(ids),
+      this.attachmentsService.resolve(ids, user.id),
     );
     if (!draft.ok) return draft;
     const reply = parseReplyTo(input.replyTo, (id) => store.find(id));

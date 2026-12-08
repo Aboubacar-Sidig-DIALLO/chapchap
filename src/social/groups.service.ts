@@ -347,9 +347,15 @@ export class GroupsService {
     const inviteeIds = await this.validInviteeIds(userId, memberIds, {
       allowEmpty: true,
     });
+    await assertNoBlockBetween(
+      this.prisma,
+      inviteeIds,
+      [userId],
+      CANNOT_INVITE,
+    );
     // Vérifiée et copiée avant la création : un vocal refusé n'en laisse aucune trace.
     const voice = voiceAttachmentId
-      ? await this.groupVoices.adopt(voiceAttachmentId)
+      ? await this.groupVoices.adopt(voiceAttachmentId, userId)
       : null;
 
     let group: GroupWithMembers;
@@ -376,7 +382,7 @@ export class GroupsService {
       throw error;
     }
     if (voiceAttachmentId) {
-      await this.groupVoices.discardUpload(voiceAttachmentId);
+      await this.groupVoices.discardUpload(voiceAttachmentId, userId);
     }
     return {
       group: this.toSummary(group, userId),
@@ -416,7 +422,7 @@ export class GroupsService {
       'owner',
     );
     const voice = voiceAttachmentId
-      ? await this.groupVoices.adopt(voiceAttachmentId)
+      ? await this.groupVoices.adopt(voiceAttachmentId, userId)
       : null;
 
     let group: GroupSummary;
@@ -431,7 +437,7 @@ export class GroupsService {
     }
     await this.groupVoices.remove(previous);
     if (voiceAttachmentId) {
-      await this.groupVoices.discardUpload(voiceAttachmentId);
+      await this.groupVoices.discardUpload(voiceAttachmentId, userId);
     }
     return group;
   }
@@ -545,7 +551,7 @@ export class GroupsService {
       select: { callVoice: true },
     });
     const voice = voiceAttachmentId
-      ? await this.groupVoices.adopt(voiceAttachmentId)
+      ? await this.groupVoices.adopt(voiceAttachmentId, userId)
       : null;
     const keepsPrevious = keepVoice && previous !== null;
 
@@ -564,7 +570,7 @@ export class GroupsService {
     }
     if (!keepsPrevious) await this.groupVoices.remove(previous);
     if (voiceAttachmentId) {
-      await this.groupVoices.discardUpload(voiceAttachmentId);
+      await this.groupVoices.discardUpload(voiceAttachmentId, userId);
     }
     return group;
   }
@@ -735,6 +741,8 @@ export class GroupsService {
             'Ces personnes font déjà partie du groupe',
           );
         }
+        // Ni avec l'auteur de l'invitation, ni avec un membre déjà là.
+        await assertNoBlockBetween(tx, newIds, [...currentIds], CANNOT_INVITE);
         // Les invitations en attente réservent leur place.
         const otherPending = await tx.groupInvitation.count({
           where: { groupId, inviteeId: { notIn: newIds } },
@@ -778,10 +786,12 @@ export class GroupsService {
 
   /**
    * Vérifie que `userId` peut inviter dans le groupe par un lien : les mêmes
-   * que ceux qui invitent des membres (propriétaire ou administrateur).
+   * que ceux qui invitent des membres (propriétaire ou administrateur), et
+   * comme pour eux, pas tant que le groupe est verrouillé. L'auteur l'apprend
+   * tout de suite, au lieu que ses invités trouvent un lien inutilisable.
    */
   async assertCanInvite(userId: string, groupId: string): Promise<void> {
-    await this.require(this.prisma, userId, groupId, 'manager');
+    assertUnlocked(await this.require(this.prisma, userId, groupId, 'manager'));
   }
 
   /** Ce qu'on montre du groupe à qui reçoit une invitation ; `null` s'il n'existe plus. */
@@ -823,6 +833,7 @@ export class GroupsService {
           `Ce groupe est complet (${GROUP_MAX_MEMBERS} membres au plus)`,
         );
       }
+      await assertNoBlockBetween(tx, [userId], memberIds, CANNOT_JOIN);
       await tx.groupMember.create({ data: { groupId, userId } });
       // Entré par le lien : son invitation ou sa demande en attente n'a plus d'objet.
       await clearPendingEntry(tx, groupId, userId);
@@ -1127,10 +1138,55 @@ function assertLifetime(expiresAt: Date) {
   if (error) throw new BadRequestException(error);
 }
 
+/**
+ * Refus dû au verrou du groupe : temporaire, et à dire tel quel (pas à
+ * confondre avec un droit perdu, ni à masquer en « lien expiré »).
+ */
+export class GroupLockedException extends ForbiddenException {
+  constructor() {
+    super(GROUP_LOCKED);
+  }
+}
+
 /** Groupe verrouillé : personne n'y entre (invitation, lien, demande) tant qu'il l'est. */
 export function assertUnlocked(group: { lockedAt: Date | null }) {
-  if (group.lockedAt) throw new ForbiddenException(GROUP_LOCKED);
+  if (group.lockedAt) throw new GroupLockedException();
 }
+
+/**
+ * Un blocage tient aussi dans les groupes : deux personnes dont l'une a
+ * bloqué l'autre ne s'y retrouvent jamais ensemble, quel que soit le chemin
+ * (invitation, lien, demande, création). Sans quoi bloquer ne servirait à
+ * rien : il suffirait d'inviter l'autre dans un groupe pour lui reparler.
+ *
+ * Lève `message` si l'une des `newcomerIds` est liée par un blocage, dans un
+ * sens ou dans l'autre, à l'une des `memberIds`. Le message reste neutre : il
+ * ne dit ni qui, ni qui a bloqué qui.
+ */
+export async function assertNoBlockBetween(
+  db: Db,
+  newcomerIds: string[],
+  memberIds: string[],
+  message: string,
+) {
+  if (newcomerIds.length === 0 || memberIds.length === 0) return;
+  const block = await db.userBlock.findFirst({
+    where: {
+      OR: [
+        { blockerId: { in: newcomerIds }, blockedId: { in: memberIds } },
+        { blockerId: { in: memberIds }, blockedId: { in: newcomerIds } },
+      ],
+    },
+    select: { blockerId: true },
+  });
+  if (block) throw new BadRequestException(message);
+}
+
+/** Message neutre quand un blocage empêche d'entrer (voir `assertNoBlockBetween`). */
+export const CANNOT_JOIN = 'Vous ne pouvez pas rejoindre ce groupe';
+export const CANNOT_ADD = 'Cette personne ne peut pas rejoindre ce groupe';
+export const CANNOT_INVITE =
+  'Certaines de ces personnes ne peuvent pas être invitées dans ce groupe';
 
 /** Entré dans le groupe : sa demande et son invitation en attente s'effacent. */
 export async function clearPendingEntry(

@@ -420,7 +420,7 @@ export const voiceFeatures: FeatureDoc[] = [
       rules: [
         'La fenêtre s’ouvre à l’envoi d’un vocal ordinaire et se referme après 10 secondes, au premier appui sur l’orbe, ou dès qu’un message écrit part.',
         'Un vocal à vue unique, programmé ou « à écouter ensemble » n’ouvre pas de fenêtre ; le serveur refuse aussi de compléter un vocal à vue unique, à écouter ensemble, de tour de table ou accompagné de texte.',
-        'Le complément est refusé dès que quelqu’un a écouté le vocal, même en partie : la suite part alors comme un vocal à part (« Déjà écouté : envoyé à part »).',
+        'Le complément est refusé dès que quelqu’un a commencé à écouter le vocal, même à 0 %, ou si la fenêtre est passée (vérifié par le serveur : dernière version + 10 s + durée ajoutée + 30 s pour l’envoi) : la suite part alors comme un vocal à part (« Plus modifiable : envoyé à part »).',
         'Si les deux parties dépassent ensemble 5 minutes, la suite part à part (« Trop long ensemble : envoyé à part »).',
         'Le complément ne part pas en direct (talkie-walkie) : il rejoint un vocal déjà envoyé.',
         'Après un complément réussi (« Ajouté à votre vocal »), une nouvelle fenêtre de 10 secondes s’ouvre pour une suite supplémentaire.',

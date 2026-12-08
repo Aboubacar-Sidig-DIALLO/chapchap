@@ -43,6 +43,7 @@ import type {
   ConversationTarget,
   MessageNotice,
   MessageRemovedNotice,
+  MessagesReadNotice,
   PresenceChange,
   PublicUser,
   SocialClientEvents,
@@ -131,12 +132,15 @@ export class SocialGateway
 
   /** `client.data.user` vient de la session (voir `authenticateSocket`). */
   async handleConnection(client: SocialSocket) {
-    this.presence.connected(client.data.user.id);
+    // Une session « en tant que » ne met pas l'utilisateur en ligne.
+    if (!client.data.readOnly) this.presence.connected(client.data.user.id);
     await client.join(userRoom(client.data.user.id));
   }
 
   handleDisconnect(client: SocialSocket) {
-    if (client.data.user) this.presence.disconnected(client.data.user.id);
+    if (client.data.user && !client.data.readOnly) {
+      this.presence.disconnected(client.data.user.id);
+    }
   }
 
   /**
@@ -279,13 +283,7 @@ export class SocialGateway
    * Retire la sonnerie d’une invitation d’appel : l’hôte a raccroché, ou
    * l’appel s’est terminé avant que l’invité n’entre.
    */
-  private endInviteeRing({
-    userId,
-    token,
-  }: {
-    userId: string;
-    token: string;
-  }) {
+  private endInviteeRing({ userId, token }: { userId: string; token: string }) {
     this.server.to(userRoom(userId)).emit('call:changed', {
       conversation: { type: 'call-invite', token, title: '' },
       call: null,
@@ -372,6 +370,16 @@ export class SocialGateway
    */
   notifyVoiceListened(userId: string, notice: VoiceListenedNotice) {
     this.server.to(userRoom(userId)).emit('social:voice-listened', notice);
+  }
+
+  /**
+   * Signale à `userId` seul (tous ses écrans) qu'il a vu ces messages, lus
+   * sur l'un d'eux : ils quittent ses non-lus partout, sans attendre un
+   * rechargement. Les vocaux restent à écouter : vus n'est pas entendus.
+   */
+  notifyMessagesRead(userId: string, notice: MessagesReadNotice) {
+    if (notice.messageIds.length === 0) return;
+    this.server.to(userRoom(userId)).emit('social:messages-read', notice);
   }
 }
 

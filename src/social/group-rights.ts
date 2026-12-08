@@ -251,6 +251,26 @@ export function confirmsGroupName(typed: string, groupName: string): boolean {
   );
 }
 
+const GROUP_RANK: Record<GroupRole, number> = { member: 0, admin: 1, owner: 2 };
+
+/**
+ * `actor` peut-il supprimer le message d'un autre, dont l'auteur a le rôle
+ * `author` (`member` s'il a quitté le groupe) ? Seulement s'il modère
+ * (propriétaire ou administrateur) et sur plus bas que lui : un
+ * administrateur ne supprime ni les messages du propriétaire, qui l'a nommé,
+ * ni ceux d'un autre administrateur. Même hiérarchie que dans les appels.
+ * Même règle que le client (`features/social/lib/group-rights.ts`).
+ */
+export function canModerateMessage(
+  actor: GroupRole | undefined,
+  author: GroupRole,
+): boolean {
+  return (
+    (actor === 'owner' || actor === 'admin') &&
+    GROUP_RANK[actor] > GROUP_RANK[author]
+  );
+}
+
 /**
  * Place de chacun dans un appel de groupe : son rôle dans le groupe, hôte
  * (le simple membre qui a lancé l'appel), ou invité (extérieur).

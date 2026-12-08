@@ -331,6 +331,12 @@ export interface ConversationInfo {
   scheduledCall: ScheduledCallInfo | null;
   /** Les membres du groupe, qu'on peut mentionner (« @Nom ») ; vide entre amis. */
   members: PublicUser[];
+  /**
+   * Rôle de chaque membre (déjà visible dans les infos du groupe) : de quoi
+   * ne proposer de supprimer que les messages qu'on peut supprimer
+   * (`canModerateMessage`). Vide entre amis.
+   */
+  rolesByUser: Record<string, GroupRole>;
 }
 
 /** Événements du chat ; ceux de l'appel, qui partage la connexion, viennent de `CallServerEvents`. */

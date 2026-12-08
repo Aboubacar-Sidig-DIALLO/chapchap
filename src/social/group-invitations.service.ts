@@ -10,8 +10,10 @@ import { GroupPhotosService } from './group-photos.service';
 import { voiceDescriptionOf } from './group-voices.service';
 import { canInvite, roleOf } from './group-rights';
 import {
+  assertNoBlockBetween,
   assertUnlocked,
   BY_SENIORITY,
+  CANNOT_JOIN,
   clearPendingEntry,
   memberIdsOf,
   requireRole,
@@ -115,6 +117,8 @@ export class GroupInvitationsService {
           `Ce groupe est complet (${GROUP_MAX_MEMBERS} membres au plus)`,
         );
       }
+      // Un blocage survenu depuis l'invitation : l'invitation attend, sans effet.
+      await assertNoBlockBetween(tx, [userId], memberIds, CANNOT_JOIN);
       await tx.groupMember.create({ data: { groupId: group.id, userId } });
       // Sa demande pour rejoindre, s'il en avait fait une, n'a plus d'objet.
       await clearPendingEntry(tx, group.id, userId);

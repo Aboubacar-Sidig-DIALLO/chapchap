@@ -192,6 +192,19 @@ describe('CallRoom', () => {
         expect(room.get('p-eve')?.audio).toBe(true);
       });
 
+      it('compte des personnes, pas des appareils, et jamais soi-même', () => {
+        const room = new CallRoom(group);
+        const [first, second, third] = people;
+        // Deux personnes, dont l'une sur deux appareils : trois connexions.
+        room.join('first-phone', first, audio);
+        room.join('first-pc', first, audio);
+        room.join('second', second, audio);
+        expect(room.join('third', third, audio).mutedOnArrival).toBe(false);
+
+        // La troisième arrive sur un second appareil : les autres restent deux.
+        expect(room.join('third-pc', third, audio).mutedOnArrival).toBe(false);
+      });
+
       it('ne s’applique pas entre amis', () => {
         const room = new CallRoom(direct);
         room.join('p1', ana, audio);

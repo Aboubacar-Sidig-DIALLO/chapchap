@@ -1,10 +1,39 @@
-/** Réactions proposées sur un message — à garder synchronisé avec le client (`lib/config.ts`). */
-export const REACTION_EMOJIS = ['❤️', '😂', '🔥', '👏', '😮', '🙏'] as const;
+/** Une réaction : un emoji Unicode, suggéré ou choisi librement dans le sélecteur. */
+export type ReactionEmoji = string;
 
-export type ReactionEmoji = (typeof REACTION_EMOJIS)[number];
+/**
+ * Après l'envoi d'un vocal (ou de son dernier complément), le délai pendant
+ * lequel son auteur peut commencer à le compléter. Même valeur que le client
+ * (`voice-dock.tsx`).
+ */
+export const EXTEND_VOICE_WINDOW_MS = 10_000;
 
+/**
+ * Marge, en plus de la fenêtre et du temps enregistré, pour assembler les
+ * deux vocaux et envoyer le fichier (réseau lent compris).
+ */
+export const EXTEND_VOICE_GRACE_MS = 30_000;
+
+/** Longueur maximale d'un emoji (séquences ZWJ comprises) : garde-fou anti-abus. */
+const MAX_REACTION_EMOJI_LENGTH = 32;
+
+/** Ce qui fait d'un graphème un emoji : pictogramme, drapeau ou touche (1️⃣). */
+const EMOJI_MARK = /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/**
+ * Un seul emoji, et rien d'autre : ni texte autour (« a😂b »), ni plusieurs
+ * emojis. Même règle que le client (`features/chat/lib/config.ts`), qui
+ * propose tout le catalogue : ce qu'il accepte, le serveur l'accepte aussi.
+ */
 export function isReactionEmoji(value: unknown): value is ReactionEmoji {
-  return REACTION_EMOJIS.includes(value as ReactionEmoji);
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > MAX_REACTION_EMOJI_LENGTH) {
+    return false;
+  }
+  const [first, second] = graphemes.segment(value);
+  return second === undefined && EMOJI_MARK.test(first.segment);
 }
 
 /**

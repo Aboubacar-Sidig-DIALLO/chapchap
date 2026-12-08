@@ -395,6 +395,8 @@ export interface SocialServerEvents {
    * vocaux en attente.
    */
   'social:voice-listened': (event: VoiceListenedNotice) => void;
+  /** Vous avez vu ces messages, sur l'un de vos écrans : ils quittent vos non-lus. */
+  'social:messages-read': (event: MessagesReadNotice) => void;
   /** Un ami arrive ou quitte l'application. */
   'presence:changed': (event: PresenceChange) => void;
   /**
@@ -470,6 +472,12 @@ export interface MessageNotice {
 export interface MessageRemovedNotice {
   conversation: ConversationTarget;
   messageId: string;
+}
+
+/** Les messages que vous venez de voir, sur l'un de vos écrans : plus des non-lus. */
+export interface MessagesReadNotice {
+  conversation: ConversationTarget;
+  messageIds: string[];
 }
 
 /** Le vocal que vous venez d'écouter : seul son identifiant voyage, rien de son contenu. */

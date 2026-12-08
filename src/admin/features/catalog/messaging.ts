@@ -435,7 +435,7 @@ export const messagingFeatures: FeatureDoc[] = [
         'Le serveur retire les espaces, contrôle la longueur, vérifie l’accès et le droit d’écrire, puis revalide les mentions (anciennes et nouvelles) avec `parseMentions`.',
         '`ConversationStore.editMessage` applique la correction ; si le texte a changé, `message:updated` part vers toute la salle, auteur compris.',
         'Pour un retrait, `unsendMessage` retire le message et ce que le serveur gardait pour lui, `discard` efface ses fichiers, puis `message:unsent` part vers la salle.',
-        '`notifyRemoved` envoie `social:message-removed` aux destinataires : leur accueil retire le message de ses non-lus et efface son annonce.',
+        '`notifyRemoved` envoie `social:message-removed` aux destinataires : leur accueil retire le message de ses non-lus et efface son annonce. De même, lire une conversation envoie `social:messages-read` à tous les écrans du lecteur : ses non-lus suivent sur ses autres appareils et onglets.',
       ],
       decisions: [
         {
@@ -739,7 +739,7 @@ export const messagingFeatures: FeatureDoc[] = [
       ],
       security: [
         '`canReact` côté serveur : pas l’auteur, pas un message supprimé.',
-        'Emoji vérifié par `isReactionEmoji` (liste fermée) ; moment vérifié par `isMomentOf` contre la durée réelle du vocal.',
+        'Emoji vérifié par `isReactionEmoji` (un seul emoji Unicode, drapeaux et touches compris, même règle que le client) ; moment vérifié par `isMomentOf` contre la durée réelle du vocal.',
         'Conversation coupée (`isCutOff`) : la réaction est ignorée.',
       ],
     },

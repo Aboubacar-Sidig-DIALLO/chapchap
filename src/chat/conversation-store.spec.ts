@@ -1,4 +1,9 @@
-import { MESSAGE_TTL_MS, UNSEEN_MESSAGE_TTL_MS } from './chat.constants';
+import {
+  EXTEND_VOICE_GRACE_MS,
+  EXTEND_VOICE_WINDOW_MS,
+  MESSAGE_TTL_MS,
+  UNSEEN_MESSAGE_TTL_MS,
+} from './chat.constants';
 import { ChatService } from './chat.service';
 import { ConversationStore } from './conversation-store';
 
@@ -401,6 +406,9 @@ describe('ConversationStore (compléter son dernier vocal)', () => {
     voice: { durationMs, waveform: [] },
   });
 
+  /** Quelques secondes après l'envoi : la fenêtre pour compléter est ouverte. */
+  const justAfter = Date.parse(createdAt) + 3_000;
+
   function sendVoice(store: ConversationStore) {
     return store.addMessage(
       {
@@ -418,7 +426,7 @@ describe('ConversationStore (compléter son dernier vocal)', () => {
     const store = new ConversationStore();
     const message = sendVoice(store);
 
-    const result = store.extendVoice('m1', alice, voice('v2', 9000));
+    const result = store.extendVoice('m1', alice, voice('v2', 9000), justAfter);
 
     expect(result).toMatchObject({ ok: true, previous: { id: 'v1' } });
     expect(store.getHistory()).toHaveLength(1);
@@ -430,20 +438,77 @@ describe('ConversationStore (compléter son dernier vocal)', () => {
     const store = new ConversationStore();
     const message = sendVoice(store);
     store.updateReceipt(bob, { readSeq: message.seq });
-    expect(store.extendVoice('m1', alice, voice('v2', 9000)).ok).toBe(true);
+    expect(
+      store.extendVoice('m1', alice, voice('v2', 9000), justAfter).ok,
+    ).toBe(true);
 
     store.updateListenProgress('m1', bob, 10);
-    expect(store.extendVoice('m1', alice, voice('v3', 12000)).ok).toBe(false);
+    expect(
+      store.extendVoice('m1', alice, voice('v3', 12000), justAfter).ok,
+    ).toBe(false);
   });
 
   it('refuse un autre auteur, un vocal plus court, ou un message écrit', () => {
     const store = new ConversationStore();
     sendVoice(store);
-    expect(store.extendVoice('m1', bob, voice('v2', 9000)).ok).toBe(false);
-    expect(store.extendVoice('m1', alice, voice('v2', 2000)).ok).toBe(false);
+    expect(store.extendVoice('m1', bob, voice('v2', 9000), justAfter).ok).toBe(
+      false,
+    );
+    expect(
+      store.extendVoice('m1', alice, voice('v2', 2000), justAfter).ok,
+    ).toBe(false);
 
     send(store, 'text');
-    expect(store.extendVoice('text', alice, voice('v2', 9000)).ok).toBe(false);
+    expect(
+      store.extendVoice('text', alice, voice('v2', 9000), justAfter).ok,
+    ).toBe(false);
+  });
+
+  it('se commence juste après l’envoi, le temps d’enregistrer et d’envoyer la suite', () => {
+    const sentAt = Date.parse(createdAt);
+    // Suite de 5 s (4 s → 9 s) : fenêtre + 5 s enregistrées + marge d'envoi.
+    const deadline =
+      sentAt + EXTEND_VOICE_WINDOW_MS + 5_000 + EXTEND_VOICE_GRACE_MS;
+
+    const store = new ConversationStore();
+    sendVoice(store);
+    expect(store.extendVoice('m1', alice, voice('v2', 9000), deadline).ok).toBe(
+      true,
+    );
+
+    // Des heures plus tard, un client modifié ne réécrit pas le vocal.
+    const late = new ConversationStore();
+    sendVoice(late);
+    expect(
+      late.extendVoice('m1', alice, voice('v2', 9000), deadline + 1),
+    ).toEqual({
+      ok: false,
+      error: 'Trop tard pour compléter ce vocal',
+    });
+  });
+
+  it('rouvre la fenêtre à chaque complément', () => {
+    const store = new ConversationStore();
+    sendVoice(store);
+    const firstAt = Date.parse(createdAt) + 5_000;
+    expect(store.extendVoice('m1', alice, voice('v2', 6000), firstAt).ok).toBe(
+      true,
+    );
+
+    // Compté depuis le premier complément, pas depuis l'envoi.
+    const secondAt = firstAt + EXTEND_VOICE_WINDOW_MS + EXTEND_VOICE_GRACE_MS;
+    expect(store.extendVoice('m1', alice, voice('v3', 7000), secondAt).ok).toBe(
+      true,
+    );
+  });
+
+  it('refuse dès que l’écoute a commencé, même à 0 %', () => {
+    const store = new ConversationStore();
+    sendVoice(store);
+    expect(store.updateListenProgress('m1', bob, 0)).toBe(true);
+    expect(
+      store.extendVoice('m1', alice, voice('v2', 9000), justAfter).ok,
+    ).toBe(false);
   });
 });
 

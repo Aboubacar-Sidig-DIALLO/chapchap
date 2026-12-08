@@ -26,6 +26,17 @@ export const MUTED_ARRIVAL_FROM = 3;
 /** Un participant tel que la salle le garde : son rôle se déduit du groupe, à jour. */
 type StoredParticipant = Omit<CallParticipant, 'role' | 'micLockedBy'>;
 
+/**
+ * Combien de personnes, hors `userId`, comptent ces connexions : une même
+ * personne peut être là depuis son téléphone et son ordinateur. Même compte
+ * que le bandeau qui annonce l'arrivée micro coupé, côté client.
+ */
+function peopleAmong(participants: StoredParticipant[], userId: string) {
+  const ids = new Set(participants.map((item) => item.user.id));
+  ids.delete(userId);
+  return ids.size;
+}
+
 /** Une entrée dans le direct : à qui se connecter, et avec quel micro. */
 export interface CallArrival {
   /** Ceux qui étaient déjà là. */
@@ -168,7 +179,9 @@ export class CallRoom {
 
   /** Peut rejoindre cet appel : membre de la conversation, ou invité. */
   mayJoin(userId: string): boolean {
-    return this.conversation.memberIds.includes(userId) || this.isInvitee(userId);
+    return (
+      this.conversation.memberIds.includes(userId) || this.isInvitee(userId)
+    );
   }
 
   /**
@@ -266,7 +279,7 @@ export class CallRoom {
       media.audio &&
       mayTalk &&
       !this.participants.has(peerId) &&
-      this.arrivesMuted(others.length);
+      this.arrivesMuted(peopleAmong(others, user.id));
 
     this.history ??= {
       startedAt: now,

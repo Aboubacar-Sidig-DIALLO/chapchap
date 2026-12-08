@@ -31,6 +31,12 @@ interface StoredAttachment {
   /** Horodatage (ms) à partir duquel le fichier est supprimé. */
   expiresAt: number;
   /**
+   * Qui l'a envoyé (`POST /attachments`) : seul lui peut s'en servir (voir
+   * `claim`). Absent sur les copies faites par le serveur, que personne ne
+   * peut réutiliser.
+   */
+  uploaderId?: string;
+  /**
    * Joint à un message à vue unique : plus jamais servi par son adresse
    * publique, seulement par un ticket remis à l'ouverture.
    */
@@ -168,7 +174,11 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.cleanupTimer);
   }
 
-  register(file: Express.Multer.File, fields: UploadFields = {}): Attachment {
+  register(
+    file: Express.Multer.File,
+    uploaderId: string,
+    fields: UploadFields = {},
+  ): Attachment {
     const id = file.filename;
     const mimeType = normalizeMimeType(file.mimetype);
     const voice = parseVoiceMetadata(mimeType, fields);
@@ -189,6 +199,7 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
       attachment,
       path: file.path,
       expiresAt: Date.now() + MESSAGE_TTL_MS,
+      uploaderId,
     });
     return attachment;
   }
@@ -206,15 +217,31 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Résout les ids envoyés par le client ; `null` si l'un d'eux est inconnu,
-   * expiré, ou déjà scellé dans un message à vue unique (qu'on ne pourrait
-   * pas, ainsi, faire réapparaître ailleurs).
+   * Une pièce jointe désignée par un client, s'il l'a envoyée lui-même.
+   *
+   * Son id n'est pas secret (il figure dans son adresse, que reçoit chaque
+   * participant de la conversation) : sans cette vérification, n'importe qui
+   * pourrait la republier ailleurs à son nom, voire la faire effacer (un
+   * vocal adopté ou diffusé est supprimé une fois copié). Toute entrée venant
+   * d'un client passe donc par ici, jamais par `find` ou `findPublic`.
    */
-  resolve(ids: unknown[]): Attachment[] | null {
+  claim(id: unknown, userId: string): StoredAttachment | undefined {
+    if (typeof id !== 'string') return undefined;
+    const stored = this.findPublic(id);
+    return stored?.uploaderId === userId ? stored : undefined;
+  }
+
+  /**
+   * Résout les ids envoyés par `userId` (voir `claim`) ; `null` si l'un d'eux
+   * est inconnu, expiré, envoyé par quelqu'un d'autre, ou déjà scellé dans un
+   * message à vue unique (qu'on ne pourrait pas, ainsi, faire réapparaître
+   * ailleurs).
+   */
+  resolve(ids: unknown[], userId: string): Attachment[] | null {
     const attachments: Attachment[] = [];
 
     for (const id of new Set(ids)) {
-      const stored = typeof id === 'string' ? this.findPublic(id) : undefined;
+      const stored = this.claim(id, userId);
       if (!stored) return null;
       attachments.push(stored.attachment);
     }
@@ -291,13 +318,20 @@ export class AttachmentsService implements OnModuleInit, OnModuleDestroy {
     return token;
   }
 
-  /** La pièce jointe d'un ticket encore valable, présenté par celui à qui il a été remis. */
+  /**
+   * La pièce jointe d'un ticket encore valable, présenté par celui à qui il a
+   * été remis. Le ticket ne sert qu'une fois : la vue unique est garantie par
+   * le serveur, pas seulement par l'interface (rejouer la requête ne donne
+   * plus rien). Le client télécharge le fichier d'un bloc et le garde en
+   * mémoire le temps de l'affichage : il n'a jamais besoin d'y revenir.
+   */
   redeem(token: string, userId: string): StoredAttachment | undefined {
     const ticket = this.tickets.get(token);
-    if (!ticket || ticket.userId !== userId || ticket.expiresAt <= Date.now()) {
-      return undefined;
-    }
-    return this.find(ticket.attachmentId);
+    if (!ticket || ticket.userId !== userId) return undefined;
+    this.tickets.delete(token);
+    return ticket.expiresAt > Date.now()
+      ? this.find(ticket.attachmentId)
+      : undefined;
   }
 
   /** Efface tout de suite des pièces jointes (message supprimé) : métadonnées et fichiers. */

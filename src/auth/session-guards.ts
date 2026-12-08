@@ -11,6 +11,15 @@ export function isImpersonated(session: object | undefined) {
 }
 
 /**
+ * Une session « en tant que » sert à l'assistance : voir ce que voit
+ * l'utilisateur, jamais agir à sa place (ouvrir ses conversations lancerait
+ * ses suppressions après lecture, consommerait ses vues uniques, enverrait
+ * des accusés de lecture en son nom…).
+ */
+export const IMPERSONATION_READ_ONLY =
+  'Session « en tant que » en lecture seule : aucune modification possible';
+
+/**
  * Seul un compte ordinaire, depuis sa propre session, peut ajouter un moyen
  * d'entrer dans son compte (clé d'accès, autre appareil par QR code) : jamais
  * un administrateur (il se connecte avec son mot de passe), ni une session

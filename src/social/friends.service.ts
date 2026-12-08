@@ -11,7 +11,11 @@ import {
 } from '../generated/prisma/client';
 import { PrismaClientKnownRequestError } from '../generated/prisma/internal/prismaNamespace';
 import { directKey } from './conversation-access.service';
-import { CLEARED_FRIEND_NOTE, friendNoteColumns, friendNoteView } from './friend-note';
+import {
+  CLEARED_FRIEND_NOTE,
+  friendNoteColumns,
+  friendNoteView,
+} from './friend-note';
 import {
   endingNoticeAtStart,
   friendshipKeepField,
@@ -233,7 +237,10 @@ export class FriendsService {
       await this.assertTempoRequest(userId, otherId, expiresAt, now);
       // Vérifié avant l'enregistrement : un vocal refusé n'en laisse aucune trace.
       const voice = input.voiceAttachmentId
-        ? await this.groupVoices.adoptFriendNote(input.voiceAttachmentId)
+        ? await this.groupVoices.adoptFriendNote(
+            input.voiceAttachmentId,
+            userId,
+          )
         : null;
       const note = friendNoteView(friendNoteColumns(input.message, voice));
       try {
@@ -254,7 +261,7 @@ export class FriendsService {
         throw error;
       }
       if (input.voiceAttachmentId) {
-        await this.groupVoices.discardUpload(input.voiceAttachmentId);
+        await this.groupVoices.discardUpload(input.voiceAttachmentId, userId);
       }
       return {
         relation: 'outgoing',

@@ -4,6 +4,7 @@ import {
   canInvite,
   callAuthority,
   canModerateCall,
+  canModerateMessage,
   canOverrule,
   DIRECT_RIGHTS,
   directRights,
@@ -197,6 +198,24 @@ describe('group rights', () => {
       expect(rightsOf('member', ALL_ALLOWED, ALL_ALLOWED, true).moderate).toBe(
         false,
       );
+    });
+  });
+
+  describe('canModerateMessage (supprimer le message d’un autre)', () => {
+    it('le propriétaire supprime ceux des administrateurs et des membres', () => {
+      expect(canModerateMessage('owner', 'admin')).toBe(true);
+      expect(canModerateMessage('owner', 'member')).toBe(true);
+    });
+
+    it('un administrateur ne touche ni au propriétaire, ni à un pair', () => {
+      expect(canModerateMessage('admin', 'member')).toBe(true);
+      expect(canModerateMessage('admin', 'owner')).toBe(false);
+      expect(canModerateMessage('admin', 'admin')).toBe(false);
+    });
+
+    it('un simple membre ne modère pas', () => {
+      expect(canModerateMessage('member', 'member')).toBe(false);
+      expect(canModerateMessage(undefined, 'member')).toBe(false);
     });
   });
 });

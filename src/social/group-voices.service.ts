@@ -151,37 +151,39 @@ export class GroupVoicesService implements OnModuleInit {
   }
 
   /**
-   * Garde pour de bon un vocal déjà envoyé (`POST /attachments`) : il est
-   * vérifié (vocal, durée, format), puis copié hors des pièces jointes, qui
-   * expirent. Le vocal d'origine reste à effacer, une fois le groupe
-   * enregistré (`discardUpload`). Une présentation comme les détails d'un
-   * appel durent une minute au plus.
+   * Garde pour de bon le vocal d'une présentation de groupe ou des détails
+   * d'un appel (une minute au plus), déjà envoyé par `userId`
+   * (`POST /attachments`). Le vocal d'origine reste à effacer, une fois le
+   * groupe enregistré (`discardUpload`).
    */
-  /** Garde le vocal d'une présentation de groupe ou des détails d'un appel (une minute au plus). */
-  async adopt(attachmentId: string): Promise<StoredVoice> {
-    return this.keep(
-      this.dir,
-      attachmentId,
-      GROUP_VOICE_DESCRIPTION_MAX_MS,
-    );
+  async adopt(attachmentId: string, userId: string): Promise<StoredVoice> {
+    return this.keep(this.dir, attachmentId, userId, {
+      maxMs: GROUP_VOICE_DESCRIPTION_MAX_MS,
+    });
   }
 
   /** Garde le vocal d'une demande d'ami (trente secondes au plus), hors du dossier public des groupes. */
-  async adoptFriendNote(attachmentId: string): Promise<StoredVoice> {
-    return this.keep(this.noteDir, attachmentId, FRIEND_NOTE_VOICE_MAX_MS);
+  async adoptFriendNote(
+    attachmentId: string,
+    userId: string,
+  ): Promise<StoredVoice> {
+    return this.keep(this.noteDir, attachmentId, userId, {
+      maxMs: FRIEND_NOTE_VOICE_MAX_MS,
+    });
   }
 
   /**
-   * Vérifie un vocal déjà envoyé (durée, signature du fichier), puis le copie
-   * sous un nom aléatoire. Le vocal d'origine reste à effacer ensuite
-   * (`discardUpload`).
+   * Vérifie un vocal envoyé par `userId` lui-même (jamais celui d'un autre,
+   * qu'on effacerait ensuite), sa durée et la signature de son fichier, puis
+   * le copie sous un nom aléatoire, hors des pièces jointes, qui expirent.
    */
   private async keep(
     dir: string,
     attachmentId: string,
-    maxMs: number,
+    userId: string,
+    { maxMs }: { maxMs: number },
   ): Promise<StoredVoice> {
-    const stored = this.attachments.findPublic(attachmentId);
+    const stored = this.attachments.claim(attachmentId, userId);
     const voice = stored?.attachment.voice;
     if (!stored || !voice) throw new BadRequestException(UNAVAILABLE);
     if (
@@ -203,9 +205,9 @@ export class GroupVoicesService implements OnModuleInit {
     return { file, durationMs: voice.durationMs, waveform: voice.waveform };
   }
 
-  /** Efface le vocal envoyé, une fois sa copie durable en place. */
-  async discardUpload(attachmentId: string) {
-    const stored = this.attachments.findPublic(attachmentId);
+  /** Efface le vocal envoyé par `userId`, une fois sa copie durable en place. */
+  async discardUpload(attachmentId: string, userId: string) {
+    const stored = this.attachments.claim(attachmentId, userId);
     if (stored) await this.attachments.discard([stored.attachment]);
   }
 
@@ -224,9 +226,7 @@ export class GroupVoicesService implements OnModuleInit {
     if (!VOICE_NAME.test(name)) return null;
     const extension = name.slice(name.lastIndexOf('.') + 1);
     const format = FORMATS.find((item) => item.extension === extension);
-    return format
-      ? { path: join(dir, name), mimeType: format.mimeType }
-      : null;
+    return format ? { path: join(dir, name), mimeType: format.mimeType } : null;
   }
 
   /** Supprime le vocal d'un groupe disparu (sans effet si `null`). */

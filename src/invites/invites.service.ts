@@ -11,7 +11,7 @@ import { InjectPrisma } from '../database/database.module';
 import type { PrismaClient } from '../generated/prisma/client';
 import { FriendsService } from '../social/friends.service';
 import { friendshipLifetimeError } from '../social/friendship-lifetime';
-import { GroupsService } from '../social/groups.service';
+import { GroupLockedException, GroupsService } from '../social/groups.service';
 import { PUBLIC_USER_SELECT } from '../social/social.constants';
 import type { PublicUser } from '../social/social.types';
 import { TemporaryFriendsService } from '../social/temporary-friends.service';
@@ -112,7 +112,9 @@ export class InvitesService {
     if (target.type === 'group') {
       await this.groupsService.assertCanInvite(userId, target.groupId);
     }
-    const attachment = attachmentId ? this.findVoiceNote(attachmentId) : null;
+    const attachment = attachmentId
+      ? this.findVoiceNote(attachmentId, userId)
+      : null;
     if (attachment) {
       // Il vit autant que le mot vocal, pas plus.
       const until = new Date(Date.now() + INVITE_VOICE_TTL_MS).toISOString();
@@ -212,6 +214,9 @@ export class InvitesService {
         group: { id: groupId, name: group.name, memberIds },
       };
     } catch (error) {
+      // Groupe verrouillé pour le moment : le lien vaudra de nouveau au
+      // déverrouillage, on le dit tel quel.
+      if (error instanceof GroupLockedException) throw error;
       // L'auteur n'est plus membre, ou n'a plus le droit d'ajouter : le lien ne vaut plus.
       if (
         error instanceof NotFoundException ||
@@ -241,10 +246,12 @@ export class InvitesService {
       : null;
   }
 
-  /** Un vocal court, encore disponible : sinon, la raison du refus. */
-  private findVoiceNote(attachmentId: string): Attachment {
-    const attachment =
-      this.attachmentsService.findPublic(attachmentId)?.attachment;
+  /** Un vocal court, envoyé par `userId` et encore disponible : sinon, la raison du refus. */
+  private findVoiceNote(attachmentId: string, userId: string): Attachment {
+    const attachment = this.attachmentsService.claim(
+      attachmentId,
+      userId,
+    )?.attachment;
     if (!attachment?.voice) {
       throw new BadRequestException(
         'Ce mot vocal n’est plus disponible : enregistrez-le à nouveau',
