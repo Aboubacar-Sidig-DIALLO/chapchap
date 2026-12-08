@@ -37,6 +37,7 @@ export const messagingFeatures: FeatureDoc[] = [
         'Les participants voient qui écrit ou enregistre un vocal ; dans un groupe, qui a la conversation ouverte ; entre amis, la présence de l’ami (en ligne, ou vu à telle heure).',
         'Un utilisateur restreint (droit d’écrire retiré, ami bloqué, groupe verrouillé) ne peut plus envoyer ce que la restriction couvre, et son activité « écrit… » n’est pas annoncée aux autres.',
         'Une conversation garde au plus les **200** derniers messages en mémoire.',
+        'Le champ de saisie partage sa rangée avec les boutons (joindre, photo, options, emoji, envoi) tant que le texte tient sur une ligne ; au-delà, il prend **toute la largeur** et les boutons glissent sur une rangée en dessous, sans colonnes vides. Il revient sur une rangée dès que le texte y tient de nouveau, ou une fois le message envoyé.',
       ],
       scenarios: [
         {

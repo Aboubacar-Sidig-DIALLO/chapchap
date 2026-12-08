@@ -1840,4 +1840,157 @@ export const voiceFeatures: FeatureDoc[] = [
     },
     related: ['lecture-enchainee', 'reactions-emojis', 'podcast-groupe'],
   },
+  {
+    slug: 'et-si-vous-le-disiez',
+    title: '« Et si vous le disiez ? »',
+    category: 'voice',
+    summary:
+      'Quand un message écrit dépasse quelques lignes, une suggestion discrète propose de le dire plutôt ; un appui bascule vers l’orbe, le texte reste de côté comme pense-bête.',
+    status: 'stable',
+    since: '2026-12-08',
+    audience: ['user'],
+    tags: [
+      'vocal',
+      'voix d’abord',
+      'suggestion',
+      'saisie',
+      'orbe',
+      'pense-bête',
+      'message long',
+    ],
+    functional: {
+      overview: [
+        'L’application est pensée **la voix d’abord**, sans rien imposer. Quand un message écrit s’allonge, une pastille discrète apparaît juste au-dessus du champ : « 🎙 **Le dire plutôt ?** ». Un appui bascule vers l’orbe ; une croix l’écarte et l’on continue d’écrire.',
+        'Le texte déjà écrit n’est jamais perdu : il passe **de côté** et reste lisible au-dessus de l’orbe (« Votre texte, pour vous guider »), comme un pense-bête qu’on relit en parlant. On le reprend au clavier d’un geste, ou on l’efface ; il disparaît de lui-même une fois le vocal envoyé.',
+      ],
+      rules: [
+        'La suggestion apparaît quand le champ affiche au moins **4 lignes** (retours automatiques compris) **et** que le texte compte au moins **120 caractères** : quatre lignes courtes (une liste, une adresse) ne la déclenchent pas.',
+        'Elle **suit le texte** : si le message redevient court, elle s’efface ; s’il s’allonge de nouveau, elle revient, autant de fois que nécessaire.',
+        'Seul un **refus volontaire** la fait taire : la croix, ou le retour à l’écrit après l’avoir acceptée. Elle ne revient alors plus pour ce message, jusqu’à ce que le champ soit vidé (message envoyé ou texte effacé).',
+        'Elle n’apparaît que si la voix peut vraiment prendre le relais : vocaux permis dans la conversation, connexion active, aucun fichier joint en cours.',
+        'L’accepter vide le champ, met le texte de côté et affiche l’orbe ; la réponse en préparation et les options armées (important, vue unique, envoi programmé…) sont conservées.',
+        'Le pense-bête disparaît dès qu’un vocal est envoyé (ou programmé) ; « Reprendre l’écrit », ou le bouton « Écrire » du dock, remet le texte tel quel dans le champ, curseur à la fin.',
+        'Si l’écrit n’est plus permis entre-temps (restriction de modération), le pense-bête reste lisible mais n’offre plus que de l’effacer.',
+      ],
+      scenarios: [
+        {
+          title: 'Passer de l’écrit à la voix',
+          steps: [
+            'Léa commence à écrire un long message à Tom ; à la quatrième ligne, « 🎙 Le dire plutôt ? » apparaît au-dessus du champ.',
+            'Elle touche la pastille : le champ laisse place à l’orbe, son texte reste affiché au-dessus.',
+            'Elle maintient l’orbe et dit son message en s’aidant du texte ; le vocal part et le pense-bête s’efface.',
+          ],
+        },
+        {
+          title: 'Préférer continuer à écrire',
+          steps: [
+            'Sam écrit un long message ; la suggestion apparaît.',
+            'Il touche la croix : la pastille disparaît et ne revient plus pour ce message.',
+            'Il envoie son texte ; au message suivant, s’il s’allonge, la suggestion pourra réapparaître.',
+          ],
+        },
+        {
+          title: 'Revenir à l’écrit',
+          steps: [
+            'Après avoir basculé vers l’orbe, Max change d’avis.',
+            'Il touche « Reprendre l’écrit » sur le pense-bête (ou « Écrire » dans le dock) : son texte revient dans le champ, intact ; la suggestion ne se remontre pas.',
+          ],
+        },
+      ],
+      edgeCases: [
+        'Le texte redevient court (quelques caractères effacés) alors que la suggestion est visible : elle s’efface, puis réapparaît dès que le message dépasse de nouveau les seuils.',
+        'Un fichier est joint pendant que la suggestion est visible : elle s’efface (la voix ne remplacerait pas la pièce jointe) et revient si le fichier est retiré.',
+        'Changer de conversation : comme le texte en cours d’écriture, le pense-bête n’est pas conservé.',
+        'Mode simplifié : la suggestion et le pense-bête fonctionnent de la même façon, avec l’orbe plus grand.',
+        'Lecteurs d’écran : la suggestion est annoncée poliment (`aria-live`), ses deux boutons ont des libellés explicites.',
+      ],
+    },
+    technical: {
+      overview: [
+        'Fonctionnalité entièrement côté client : aucune route, aucun événement, aucun modèle nouveau. Le texte mis de côté reste en mémoire dans le compositeur, il n’est jamais envoyé au serveur.',
+      ],
+      endpoints: [],
+      socketEvents: [],
+      models: [],
+      routes: ['/amis/[userId]', '/groupes/[groupId]'],
+      constants: [
+        {
+          name: 'SAY_IT_MIN_LINES',
+          value: '4',
+          description:
+            'Lignes affichées par le champ à partir desquelles le message est jugé long (front).',
+        },
+        {
+          name: 'SAY_IT_MIN_CHARS',
+          value: '120',
+          description:
+            'Caractères minimum (espaces de bord exclus) pour proposer de le dire (front).',
+        },
+      ],
+      security: [
+        'Rien n’est transmis ni stocké : le texte mis de côté vit dans l’état du composant et disparaît avec lui. Il est affiché comme texte brut (pas d’HTML interprété).',
+      ],
+    },
+    implementation: {
+      overview: [
+        'Une logique pure (`lib/say-it-instead`) mesure les lignes réellement affichées et décide si le message est long ; un hook (`useSayItInstead`) retient le refus pour le message en cours et le texte mis de côté ; deux composants dessinent la pastille et le pense-bête, branchés dans `ChatComposer`.',
+      ],
+      flow: [
+        'À chaque frappe, `ChatComposer` appelle `sayIt.measure(champ)` : `countVisualLines` déduit les lignes de la hauteur de contenu du champ (`field-sizing: content`) et de sa hauteur de ligne.',
+        '`useSayItInstead` calcule la visibilité pendant le rendu, sans effet : visible si le message est long (`isLongMessage`), la voix disponible et la suggestion non refusée (`isDeclined`) ; le refus est oublié dès que le champ est vidé.',
+        '`SayItInsteadNudge` s’affiche au-dessus du champ en mode texte ; « Le dire plutôt ? » appelle `putAside(texte)`, vide le champ et ferme le clavier : le compositeur repasse sur l’orbe.',
+        '`WrittenAsideBar` montre le texte au-dessus de l’orbe ; `openKeyboard` (pense-bête ou bouton « Écrire ») le rend au champ via `takeAside` et place le curseur à la fin.',
+        '`send` appelle `dropAside` après l’envoi réussi d’un vocal : le pense-bête a fait son office.',
+      ],
+      decisions: [
+        {
+          choice:
+            'Mettre le texte de côté plutôt que l’effacer en basculant vers l’orbe.',
+          reason:
+            'Personne ne doit perdre ce qu’il a écrit pour avoir suivi une suggestion. Affiché au-dessus de l’orbe, le texte devient en plus un support pour parler, et le retour au clavier le rend intact.',
+        },
+        {
+          choice:
+            'Une pastille flottante au-dessus de la barre de saisie, hors de la colonne du compositeur.',
+          reason:
+            'Insérée dans la colonne, elle changeait la hauteur du compositeur à chaque apparition : le champ glissait et chevauchait un instant la consigne du dessous. En flottant, rien ne bouge ; les raccourcis du bas de la conversation (`data-say-it`) montent d’un cran pour lui laisser sa place.',
+        },
+        {
+          choice:
+            'Mesurer les lignes affichées, et exiger aussi un nombre de caractères.',
+          reason:
+            'Compter les sauts de ligne ignorerait un long paragraphe sur mobile ; compter les caractères seuls ignorerait la largeur de l’écran. Le double seuil vise les vrais messages longs, pas les listes.',
+        },
+        {
+          choice:
+            'Une visibilité dérivée du texte, et un seul état retenu : le refus volontaire (remis à zéro au champ vide), sans effet ni minuterie.',
+          reason:
+            'Corriger quelques mots ne doit pas faire perdre la suggestion : elle reste fidèle à la longueur du message, et seule la personne décide de la faire taire. Pas de disparition automatique qui surprendrait au milieu d’une phrase.',
+        },
+      ],
+      files: [
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/lib/say-it-instead.ts',
+          role: 'Seuils, mesure des lignes affichées et décision « message long ».',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/hooks/use-say-it-instead.ts',
+          role: 'Visibilité de la suggestion, refus retenu pour le message, et texte mis de côté.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/components/say-it-instead.tsx',
+          role: 'La pastille « Le dire plutôt ? » et le pense-bête au-dessus de l’orbe.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/components/chat-composer.tsx',
+          role: 'Branche la suggestion sur le champ, la bascule vers l’orbe et le retour au clavier.',
+        },
+      ],
+    },
+    related: ['enregistrement-vocal', 'conversations-texte', 'mode-simplifie'],
+  },
 ];
