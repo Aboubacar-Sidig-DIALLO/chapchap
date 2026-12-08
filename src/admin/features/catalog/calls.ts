@@ -1730,4 +1730,145 @@ export const callsFeatures: FeatureDoc[] = [
     },
     related: ['appels-audio-video'],
   },
+  {
+    slug: 'vocal-pendant-appel',
+    title: 'Écouter un vocal pendant un appel',
+    category: 'calls',
+    summary:
+      'En plein appel, on écoute un vocal reçu : l’appel baisse le temps de la lecture, sans que les autres l’entendent, puis reprend son volume.',
+    status: 'stable',
+    since: '2026-12-08',
+    audience: ['user'],
+    tags: ['appel', 'vocal', 'atténuation', 'volume', 'écouteur', 'mini-appel'],
+    functional: {
+      overview: [
+        'Pendant un appel ou un direct, on peut lancer n’importe quel vocal (conversation, file de l’accueil, note d’invitation, réécoute avant envoi…). Le son de l’appel **baisse en fondu** le temps de la lecture, sans se couper : on suit le vocal tout en gardant une oreille sur l’appel. À la fin, ou en pause, l’appel **remonte en douceur**.',
+        'Le vocal joue **pour soi seul** : il n’est jamais envoyé dans l’appel. Il sort là où sort l’appel : à l’oreille si l’appel est à l’écouteur, sur le haut-parleur sinon. Le mini-appel affiche « **Vocal en cours · appel baissé** » (ou « direct baissé ») tant que dure la lecture.',
+      ],
+      rules: [
+        'L’appel baisse à 25 % de son volume (`DUCKED_LEVEL`) pendant la lecture ; il n’est jamais coupé, et le micro reste tel quel.',
+        'La baisse se fait en 250 ms, la remontée en 600 ms ; entre deux vocaux enchaînés (tonalité, annonce du podcast), l’appel reste baissé.',
+        'L’appel remonte 800 ms après la fin du dernier vocal (`RELEASE_DELAY_MS`), pour ne pas « pomper » d’un vocal à l’autre.',
+        'Le vocal suit la sortie de l’appel (haut-parleur ou écouteur) et son volume à l’oreille ; hors appel, il retrouve la sortie par défaut.',
+      ],
+      scenarios: [
+        {
+          title: 'Écouter un vocal reçu en plein appel',
+          steps: [
+            'Léa est en appel avec Tom ; elle réduit l’appel en mini-appel et ouvre la conversation du groupe Rando.',
+            'Elle lance le vocal de Sam : la voix de Tom baisse en fondu, le mini-appel affiche « Vocal en cours · appel baissé ».',
+            'Tom n’entend pas le vocal. Léa entend toujours Tom, plus bas, et peut lui répondre.',
+            'Le vocal se termine : la voix de Tom remonte en douceur.',
+          ],
+        },
+      ],
+      edgeCases: [
+        'Un vocal déjà en cours au moment où l’appel commence : l’appel démarre déjà baissé.',
+        'L’appel se termine pendant le vocal : la lecture continue normalement, sur la sortie par défaut.',
+        'Haut-parleur sans casque : l’annulation d’écho du navigateur retire du micro ce que l’appareil joue ; un casque reste la garantie la plus sûre.',
+        'Safari iOS impose le volume des lecteurs : l’appel n’y baisse pas, le reste fonctionne.',
+        'Onglet caché ou écran verrouillé : le fondu, réglé sur l’horloge, aboutit quand même.',
+      ],
+    },
+    technical: {
+      overview: [
+        'Entièrement côté navigateur, sans échange avec le serveur. Un petit magasin partagé, `callAudioFocus`, relie la couche de l’appel (qui publie sa sortie et suit l’état « baissé ») aux lecteurs audio (qui tiennent la baisse le temps de leur lecture).',
+      ],
+      endpoints: [],
+      socketEvents: [],
+      models: [],
+      routes: [],
+      constants: [
+        {
+          name: 'DUCKED_LEVEL',
+          value: '0.25',
+          description: 'Part du volume de l’appel gardée pendant un vocal.',
+        },
+        {
+          name: 'DUCK_FADE_MS / RESTORE_FADE_MS',
+          value: '250 / 600',
+          description: 'Durées du fondu de baisse et de remontée.',
+        },
+        {
+          name: 'RELEASE_DELAY_MS',
+          value: '800',
+          description:
+            'Délai avant que l’appel remonte après le dernier vocal (enchaînements).',
+        },
+      ],
+      security: [
+        'Le vocal n’entre jamais dans la connexion WebRTC : seule la piste du micro est envoyée, la lecture reste locale.',
+      ],
+    },
+    implementation: {
+      overview: [
+        'Tous les lecteurs audio passent par `useAudioPlayer`, qui appelle `useVoiceOverCall` : la fonctionnalité couvre donc chaque vocal de l’application sans toucher à chacun. Le son de l’appel reste porté par un `<audio>` par participant (`RemoteAudio`), dont le volume suit un fondu réglé sur l’horloge (`fadeVolume`).',
+      ],
+      flow: [
+        '`CallAudio` calcule la sortie de l’appel (`resolveCallOutput` : appareil et volume) et la publie par `callAudioFocus.setOutput`.',
+        'Un lecteur passe en lecture : `useVoiceOverCall` l’oriente vers cette sortie (`applySink`) et appelle `callAudioFocus.hold()` ; `isDucked` devient vrai.',
+        'Chaque `RemoteAudio` voit `isDucked` et baisse son volume en fondu ; `CallMiniCard` affiche l’état.',
+        'En lecture enchaînée, `VoicePlaybackProvider` tient aussi la baisse pendant la tonalité et l’annonce ; son contexte audio suit la même sortie.',
+        'La lecture s’arrête : le lecteur rend la main ; 800 ms plus tard, sans autre lecture, l’appel remonte en fondu.',
+      ],
+      decisions: [
+        {
+          choice:
+            'Baisser le volume des `<audio>` de l’appel plutôt que passer par Web Audio.',
+          reason:
+            'Brancher un flux WebRTC distant dans un contexte audio est fragile (silence sur certains navigateurs) ; le volume de l’élément suffit et reste compatible avec le choix de sortie (`setSinkId`).',
+        },
+        {
+          choice:
+            'Un magasin partagé tenu par jetons (`hold`), plutôt qu’un booléen.',
+          reason:
+            'Plusieurs lecteurs peuvent se relayer (enchaînement, aperçu) : l’appel ne remonte que quand plus aucun ne joue, sans que les lecteurs se connaissent.',
+        },
+        {
+          choice:
+            'Fondu réglé sur un minuteur, pas sur `requestAnimationFrame`.',
+          reason:
+            'L’affichage est suspendu écran verrouillé : l’appel pourrait rester baissé.',
+        },
+      ],
+      files: [
+        {
+          repo: 'frontend',
+          path: 'src/features/call/lib/call-audio-focus.ts',
+          role: 'Magasin partagé : sortie de l’appel et baisse tenue par les lecteurs.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/call/lib/audio-output.ts',
+          role: 'Choix de la sortie, orientation d’un lecteur ou d’un contexte audio, fondu de volume.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/call/hooks/use-call-audio-focus.ts',
+          role: '`useVoiceOverCall` : un lecteur qui joue baisse l’appel et sort au même endroit.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/call/components/active-call-layer.tsx',
+          role: 'Publie la sortie de l’appel et applique la baisse à chaque participant.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/call/components/call-mini.tsx',
+          role: 'Indicateur « Vocal en cours · appel baissé ».',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/hooks/use-audio-player.ts',
+          role: 'Lecteur commun à tous les vocaux, branché sur `useVoiceOverCall`.',
+        },
+      ],
+    },
+    related: [
+      'appels-audio-video',
+      'lecture-enchainee',
+      'file-ecoute-accueil',
+      'podcast-groupe',
+    ],
+  },
 ];
