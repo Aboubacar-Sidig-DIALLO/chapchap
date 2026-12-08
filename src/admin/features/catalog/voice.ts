@@ -1704,4 +1704,140 @@ export const voiceFeatures: FeatureDoc[] = [
       'mode-simplifie',
     ],
   },
+  {
+    slug: 'qui-en-est-ou-sur-l-onde',
+    title: 'Voir où chacun en est sur l’onde',
+    category: 'voice',
+    summary:
+      'Sur ses vocaux envoyés dans un groupe de 20 membres au plus, de petits avatars se posent sur la forme d’onde, là où chaque membre s’est arrêté d’écouter.',
+    status: 'stable',
+    since: '2026-12-08',
+    audience: ['user'],
+    tags: [
+      'vocal',
+      'groupe',
+      'écoute',
+      'progression',
+      'avatars',
+      'onde',
+      'accusé',
+    ],
+    functional: {
+      overview: [
+        'Sous l’onde d’un vocal qu’on a envoyé dans un groupe, chaque membre qui l’a lancé apparaît en **petit avatar**, posé à l’endroit où il s’est arrêté. Ceux qui ont **tout écouté** se rassemblent au bout de l’onde, cochés ; ceux qui ont **décroché** restent là où ils se sont arrêtés (« arrêté à 0:30 »). Celui qui écoute **en ce moment** avance en direct, son avatar cerclé.',
+        'Toucher une pile d’avatars ouvre un détail **purement informatif** : pour chacun, son avatar, son nom, une mini-barre qui montre jusqu’où il est allé, et une pastille d’état dans la couleur des cartes vocales — point ambre (arrêté), casque violet (en écoute), coche verte (tout écouté).',
+      ],
+      rules: [
+        'Seulement sur ses propres vocaux, une fois envoyés, dans un groupe de **20 membres au plus**, créateur compris (`MAX_GROUP_LISTENER_AVATARS_DISPLAY`). Entre amis, ou dans un groupe plus grand, l’accusé d’écoute (« Écouté à 42 % ») suffit : au-delà de 20, les avatars ne tiennent plus lisiblement sur une bulle.',
+        'La taille comptée est celle du groupe au moment où on le regarde : un groupe qui passe à 21 membres cesse d’afficher les avatars, et les retrouve s’il redescend à 20.',
+        'La position affichée est la plus avancée atteinte par chacun (`listenProgress`, qui ne recule jamais) ; un vocal écouté jusqu’au bout (`listenedBy`) place le membre au bout, coché.',
+        'Les membres qui n’ont jamais lancé le vocal n’apparaissent pas sur l’onde (l’accusé « Non écouté » le dit déjà).',
+        'Les avatars ne se chevauchent jamais : ceux qui se toucheraient se rassemblent en une pile (2 avatars visibles, puis « +N »), calculée sur la largeur réelle de la bulle. Au plus une demi-douzaine de piles en pratique.',
+        'Une fine épingle relie chaque pile à l’endroit exact de l’onde ; une pile n’est jamais posée à plus de 14 px de son épingle (`MAX_PIN_SHIFT_PX`) : plutôt que de s’éloigner, elle rejoint sa voisine.',
+        '« Tout écouté » forme sa propre pile au bout, cochée ; seule exception : un unique décrochage tout près de la fin, sans place à côté, partage la pile de fin d’onde (le détail dit l’état exact de chacun).',
+      ],
+      scenarios: [
+        {
+          title: 'Voir qui a décroché',
+          steps: [
+            'Léa envoie un vocal d’une minute dans le groupe Rando.',
+            'Sous l’onde, l’avatar de Tom se pose à 0:30, ceux de Sam et Max au bout, cochés.',
+            'Léa touche l’avatar de Tom : « Arrêté à 0:30 », sa mini-barre à moitié remplie, un point ambre ; elle sait qu’il a manqué la seconde moitié.',
+          ],
+        },
+      ],
+      edgeCases: [
+        'Un membre écoute pendant que l’auteur regarde : son avatar glisse le long de l’onde, en direct.',
+        'Un membre qui réécoute un vocal déjà écouté apparaît « en écoute » le temps de la lecture, puis retrouve sa place au bout.',
+        'Avatars aux extrémités de l’onde : la pile se range vers l’intérieur pour ne pas déborder de la bulle ; l’épingle reste à l’endroit exact.',
+        'La bulle change de largeur (mode simplifié, rotation de l’écran) : les piles sont recalculées et glissent à leur nouvelle place.',
+      ],
+    },
+    technical: {
+      overview: [
+        'Aucun changement serveur : la progression de chacun (`listenProgress`, `listenedBy`) et l’écoute en direct (`voice:listening`) sont déjà diffusées à toute la conversation. Seul l’affichage est nouveau.',
+      ],
+      endpoints: [],
+      socketEvents: [],
+      models: [],
+      routes: ['/groupes/[groupId]'],
+      constants: [
+        {
+          name: 'MAX_GROUP_LISTENER_AVATARS_DISPLAY',
+          value: '20',
+          description:
+            'Taille maximale du groupe (créateur compris) pour afficher les avatars sur l’onde (front).',
+        },
+        {
+          name: 'MAX_PIN_SHIFT_PX',
+          value: '14',
+          description:
+            'Écart maximal entre une pile et son épingle ; au-delà, elle rejoint sa voisine.',
+        },
+        {
+          name: 'MAX_STACK_AVATARS',
+          value: '2',
+          description: 'Avatars visibles par pile, avant « +N ».',
+        },
+      ],
+      security: [
+        'Rien de nouveau n’est exposé : ces progressions étaient déjà reçues par les membres de la conversation.',
+      ],
+    },
+    implementation: {
+      overview: [
+        'Une fonction pure (`lib/listen-marks`) transforme la progression en repères puis en piles ; un composant (`ListenerMarks`) les pose sous l’onde de `VoiceMessage`, comme les repères de réactions au-dessus.',
+      ],
+      flow: [
+        '`ChatRoom` décide si la conversation y a droit (groupe de `members.length` ≤ 20) et le transmet au coordinateur de lecture (`showListenerMarks`).',
+        '`VoiceMessage`, pour un vocal envoyé, appelle `toListenMarks` (progression, écoutes complètes, auditeurs en direct).',
+        '`ListenerMarks` mesure la largeur de l’onde (`ResizeObserver`) ; `layoutListenStacks` y range les piles en pixels : fusion de celles qui se toucheraient, puis de celles qui ne tiennent pas, puis placement au plus près de l’épingle, sans chevauchement.',
+        'Chaque pile est dessinée à la position et à la largeur calculées (avec transition) ; l’épingle pointe l’endroit exact ; un `Popover` détaille la pile, sans action : il informe, rien de plus.',
+        'Chaque `voice:progress` reçu met à jour le message : les avatars glissent vers leur nouvelle position.',
+      ],
+      decisions: [
+        {
+          choice:
+            'Réserver la fonctionnalité aux groupes de 20 membres au plus.',
+          reason:
+            'Une bulle offre environ 185 px d’onde : 8 avatars côte à côte, 5 à 6 piles. Jusqu’à 19 auditeurs, chaque pile garde des visages qui représentent vraiment ceux qu’elle rassemble ; au-delà, ce ne seraient plus que des « +10 », sans rien dire d’un coup d’œil.',
+        },
+        {
+          choice:
+            'Ranger les piles en pixels, sur la largeur réelle, plutôt qu’en pourcentage de la durée.',
+          reason:
+            'La taille d’une pile se compte en pixels : un écart en pourcentage laissait des piles se chevaucher. Calculée sur la largeur mesurée, la mise en page tient sur toutes les bulles (vérifiée sur 5 000 cas aléatoires : aucun chevauchement, aucune pile à plus de 14 px de son épingle).',
+        },
+        {
+          choice:
+            'Un détail purement informatif, sans bouton « Réécouter depuis ».',
+          reason:
+            'L’auteur connaît son vocal et peut déjà se placer sur l’onde d’un toucher : une action par ligne alourdissait un panneau qui doit se lire d’un coup d’œil.',
+        },
+        {
+          choice: 'Les avatars sous l’onde, les réactions au-dessus.',
+          reason:
+            'Deux informations distinctes, chacune à sa place, sans gêner le déplacement sur l’onde.',
+        },
+      ],
+      files: [
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/lib/listen-marks.ts',
+          role: 'Repères d’écoute de chaque membre, et leur regroupement en piles.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/components/listener-marks.tsx',
+          role: 'Les piles d’avatars sous l’onde, et le détail au toucher.',
+        },
+        {
+          repo: 'frontend',
+          path: 'src/features/chat/components/voice-message.tsx',
+          role: 'Lecteur de vocal : affiche les repères sur ses vocaux envoyés en groupe.',
+        },
+      ],
+    },
+    related: ['lecture-enchainee', 'reactions-emojis', 'podcast-groupe'],
+  },
 ];
